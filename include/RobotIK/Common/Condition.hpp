@@ -6,7 +6,7 @@
 // See LICENSING.md for details.
 
 /// @file Condition.hpp
-/// A condition of a scenario, read once and then evaluated at each step.
+/// Reads a question about a run, then checks the answer at each step.
 ///
 /// Assertions and @c stop_when ask a question about the run at every
 /// step, such as "is the cube in the box, and before 30 s?". The text is
@@ -25,8 +25,8 @@
 /// Words: a metric is a number the run publishes (@c time, @c laps); a
 /// query asks the world with arguments (@c (inside red_cube box)); the
 /// comparisons are @c < @c <= @c > @c >= @c = @c == @c != ; @c and, @c or,
-/// @c not combine conditions. A number or a value used as a condition holds
-/// when it is not 0.
+/// @c not and @c implies combine conditions. A number or a value used as
+/// a condition holds when it is not 0.
 ///
 /// @par Contract
 /// - Promises: @ref compileCondition resolves every name once: an unknown
@@ -122,9 +122,9 @@ struct ConditionQuery
 struct ConditionVocabulary
 {
     /// Metric names published by the run.
-    std::vector<std::string> metrics;
+    std::vector<std::string> metrics{};
     /// Queries on the world.
-    std::vector<ConditionQuery> queries;
+    std::vector<ConditionQuery> queries{};
 };
 
 // ****************************************************************************
@@ -147,6 +147,7 @@ struct ConditionNode
         Not,          ///< One child.
         And,          ///< All children hold.
         Or,           ///< A child holds.
+        Implies,      ///< Two children: the second holds, or the first does not.
         Less,         ///< Two children.
         LessEqual,    ///< Two children.
         Greater,      ///< Two children.

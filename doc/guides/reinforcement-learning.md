@@ -52,7 +52,7 @@ A **privileged** dimension comes from the simulator ground truth: a real robot c
 
 | Part | Role |
 |------|------|
-| `ObservationBuilder` | What the agent may know. Prefer sensors and the `WorldModel`; flag what comes from the ground truth |
+| `ObservationBuilder` | What the agent may know. Prefer sensors and the `Beliefs`; flag what comes from the ground truth |
 | `ActionAdapter` | Turns the vector into commands (joint targets, gripper...). Does not advance time |
 | `RewardEvaluator` | Scores the step from the simulation only, never from the display. Says when the task is over |
 
@@ -122,5 +122,5 @@ Today `SimulationEnvironment` drives one robot. Several agents in one shared wor
 
 ### 🚧 Still to do
 
-- A stable bridge to a Python process (C API over the pool, or bindings).
+- A stable bridge to a Python process (C API over the pool, or bindings), in a repository of its own.
 - Several agents in one environment.

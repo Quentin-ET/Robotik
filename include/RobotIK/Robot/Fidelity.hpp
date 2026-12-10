@@ -6,15 +6,14 @@
 // See LICENSING.md for details.
 
 /// @file Fidelity.hpp
-/// How true to life a run is, on three separate axes: how the physics holds
-/// an object, where the beliefs of the robot come from, and where its
-/// estimated base comes from.
+/// Selects how closely a run models the real world: its physics, the
+/// information the robot receives, what it understands of the words it
+/// hears, and its position estimate.
 ///
-/// A simpler level is not cheating when the scenario chooses it and the run
-/// report says it: a test of the plan does not need a detector, nor a
-/// friction model. The three axes are independent (a scenario can have a
-/// rigid physics, beliefs copied from the truth and a base estimated by the
-/// plugin), so they are three enums, side by side in one header.
+/// Choose a simpler model when a test does not need every real-world detail.
+/// The report records that choice. Physics, object information and base
+/// position sources are separate settings. For example, a run can use rigid
+/// physics, exact object information and a plugin position estimate.
 ///
 /// @par Contract
 /// - Promises: each @c toString gives the word of the scenario file.
@@ -51,11 +50,11 @@ enum class PhysicsFidelity : std::uint8_t
 // ****************************************************************************
 /// Where the robot's beliefs about an object come from (@c perception:).
 ///
-/// Giving the robot the true pose of an object is not cheating when it is
-/// chosen, said and recorded: like a simpler physics, it lets a test focus
-/// on what it checks. A planning test can skip image processing; a car
-/// simulator can hand over the lane marks and the pedestrians instead of
-/// running vision on photo-realistic images.
+/// A test can receive actual simulated object positions directly when it is
+/// testing planning rather than image recognition. This source must be chosen
+/// explicitly and recorded in the report. The same approach lets a vehicle
+/// simulator provide lane marks or people without generating and processing
+/// camera images.
 ///
 /// @code{.yaml}
 /// perception:
@@ -99,11 +98,43 @@ enum class LocalizationFidelity
     Plugin,
 };
 
+// ----------------------------------------------------------------------------
 /// @return "truth" or "plugin", the word of the scenario file.
+// ----------------------------------------------------------------------------
 [[nodiscard]] constexpr char const*
 toString(LocalizationFidelity p_localization)
 {
     return p_localization == LocalizationFidelity::Truth ? "truth" : "plugin";
+}
+
+// ****************************************************************************
+/// What a microphone gives the robot of a sentence (@c hearing:).
+///
+/// A story sentence carries its words and its meaning (@c tells:, @c asks:).
+/// A real robot hears words only, and must find the meaning itself (a
+/// parser, an LLM). To test the dialogue apart from the understanding, a
+/// scenario may give the meaning with the words: a mock, written in the
+/// run report.
+///
+/// @code{.yaml}
+/// hearing: { fidelity: meaning }   # text (default) | meaning
+/// @endcode
+// ****************************************************************************
+enum class HearingFidelity : std::uint8_t
+{
+    /// The words only (a perfect transcript): the robot understands them.
+    Text,
+    /// The words and their meaning: what the sentence tells and asks (a
+    /// mock of understanding).
+    Meaning,
+};
+
+// ----------------------------------------------------------------------------
+/// @return "text" or "meaning", the word of the scenario file.
+// ----------------------------------------------------------------------------
+[[nodiscard]] constexpr char const* toString(HearingFidelity p_hearing)
+{
+    return p_hearing == HearingFidelity::Text ? "text" : "meaning";
 }
 
 } // namespace robotik

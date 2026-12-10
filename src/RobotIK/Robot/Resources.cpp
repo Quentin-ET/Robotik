@@ -14,6 +14,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 ResourceLease::ResourceLease(ResourceLease&& p_other) noexcept
     : m_manager(p_other.m_manager),
       m_owner(p_other.m_owner),
@@ -24,6 +25,7 @@ ResourceLease::ResourceLease(ResourceLease&& p_other) noexcept
     p_other.m_count = 0;
 }
 
+// -----------------------------------------------------------------------------
 ResourceLease& ResourceLease::operator=(ResourceLease&& p_other) noexcept
 {
     if (this != &p_other)
@@ -39,11 +41,13 @@ ResourceLease& ResourceLease::operator=(ResourceLease&& p_other) noexcept
     return *this;
 }
 
+// -----------------------------------------------------------------------------
 ResourceLease::~ResourceLease()
 {
     release();
 }
 
+// -----------------------------------------------------------------------------
 void ResourceLease::release()
 {
     if (m_manager != nullptr)
@@ -54,15 +58,16 @@ void ResourceLease::release()
     }
 }
 
+// -----------------------------------------------------------------------------
 std::vector<ResourceRequirement>
 normalize(std::span<ResourceRequirement const> p_requirements)
 {
     std::vector<ResourceRequirement> merged(p_requirements.begin(),
                                             p_requirements.end());
-    std::ranges::sort(merged,
-                      [](ResourceRequirement const& p_a,
-                         ResourceRequirement const& p_b)
-                      { return p_a.id < p_b.id; });
+    std::ranges::sort(
+        merged,
+        [](ResourceRequirement const& p_a, ResourceRequirement const& p_b) noexcept
+        { return p_a.id < p_b.id; });
     std::size_t kept = 0U;
     for (std::size_t i = 0U; i < merged.size(); ++i)
     {
@@ -80,11 +85,15 @@ normalize(std::span<ResourceRequirement const> p_requirements)
     return merged;
 }
 
+// -----------------------------------------------------------------------------
 ResourceId ResourceManager::add(std::string p_name)
 {
-    if (ResourceId const existing = find(p_name); existing != NO_RESOURCE)
+    // The full name only: a short name would find the device of another
+    // robot.
+    auto const known = std::ranges::find(m_names, p_name);
+    if (known != m_names.end())
     {
-        return existing;
+        return static_cast<ResourceId>(known - m_names.begin());
     }
     if (m_names.size() >= NO_RESOURCE)
     {
@@ -97,6 +106,7 @@ ResourceId ResourceManager::add(std::string p_name)
     return static_cast<ResourceId>(m_names.size() - 1U);
 }
 
+// -----------------------------------------------------------------------------
 ResourceId ResourceManager::find(std::string_view p_name) const
 {
     for (std::size_t i = 0; i < m_names.size(); ++i)
@@ -106,21 +116,50 @@ ResourceId ResourceManager::find(std::string_view p_name) const
             return static_cast<ResourceId>(i);
         }
     }
-    return NO_RESOURCE;
+    if (p_name.empty() || p_name.find('.') != std::string_view::npos)
+    {
+        return NO_RESOURCE;
+    }
+    // A short name: the device of the only robot that has one.
+    ResourceId found = NO_RESOURCE;
+    for (std::size_t i = 0; i < m_names.size(); ++i)
+    {
+        std::string_view const name = m_names[i];
+        if (name.size() > p_name.size() && name.ends_with(p_name) &&
+            name[name.size() - p_name.size() - 1U] == '.')
+        {
+            if (found != NO_RESOURCE)
+            {
+                return NO_RESOURCE;
+            }
+            found = static_cast<ResourceId>(i);
+        }
+    }
+    return found;
 }
 
+// -----------------------------------------------------------------------------
 ResourceRequirement ResourceManager::require(std::string_view p_name,
                                              Access p_access) const
 {
     ResourceId const id = find(p_name);
     if (id == NO_RESOURCE)
     {
-        throw std::invalid_argument("Unknown resource '" + std::string(p_name) +
-                                    "'");
+        std::string message = "Unknown resource '" + std::string(p_name) + "'";
+        std::string const suffix = "." + std::string(p_name);
+        for (std::string const& name : m_names)
+        {
+            if (name.ends_with(suffix))
+            {
+                message += "; give the robot: " + name;
+            }
+        }
+        throw std::invalid_argument(message);
     }
     return { id, p_access };
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::fail(ResourceId p_id)
 {
     if (p_id < m_failed.size())
@@ -129,6 +168,7 @@ void ResourceManager::fail(ResourceId p_id)
     }
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::restore(ResourceId p_id)
 {
     if (p_id < m_failed.size())
@@ -137,22 +177,26 @@ void ResourceManager::restore(ResourceId p_id)
     }
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::fail(std::string_view p_name)
 {
     fail(find(p_name));
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::restore(std::string_view p_name)
 {
     restore(find(p_name));
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::restoreAll()
 {
     std::ranges::fill(m_failed, std::uint8_t(0U));
 }
 
-Conflict ResourceManager::conflict(
+// -----------------------------------------------------------------------------
+Conflict ResourceManager::findConflict(
     std::span<ResourceRequirement const> p_requirements) const
 {
     for (ResourceRequirement const& requirement : p_requirements)
@@ -162,7 +206,7 @@ Conflict ResourceManager::conflict(
         {
             return { id, NO_OWNER, true, true };
         }
-        if (!available(id))
+        if (!isAvailable(id))
         {
             return { id, NO_OWNER, true };
         }
@@ -178,6 +222,7 @@ Conflict ResourceManager::conflict(
     return {};
 }
 
+// -----------------------------------------------------------------------------
 ResourceLease
 ResourceManager::acquire(std::span<ResourceRequirement const> p_requirements,
                          OwnerId p_owner)
@@ -186,7 +231,7 @@ ResourceManager::acquire(std::span<ResourceRequirement const> p_requirements,
     std::vector<ResourceRequirement> const requirements =
         normalize(p_requirements);
     if (requirements.size() > ResourceLease::CAPACITY ||
-        conflict(requirements))
+        findConflict(requirements))
     {
         return lease;
     }
@@ -207,12 +252,14 @@ ResourceManager::acquire(std::span<ResourceRequirement const> p_requirements,
     return lease;
 }
 
-void ResourceManager::refuseWrite(ResourceId p_id, std::string_view p_what) const
+// -----------------------------------------------------------------------------
+void ResourceManager::refuseWrite(ResourceId p_id,
+                                  std::string_view p_what) const
 {
     OwnerId const owner = m_owners[p_id];
-    std::string const holder = owner == ANONYMOUS
-                                   ? std::string("a lease outside the scheduler")
-                                   : "skill #" + std::to_string(owner);
+    std::string const holder =
+        owner == ANONYMOUS ? std::string("a lease outside the scheduler")
+                           : "skill #" + std::to_string(owner);
     std::string const writer = m_writer == ANONYMOUS
                                    ? std::string("a command outside the skills")
                                    : "skill #" + std::to_string(m_writer);
@@ -221,9 +268,10 @@ void ResourceManager::refuseWrite(ResourceId p_id, std::string_view p_what) cons
                            writer + " may not command it");
 }
 
+// -----------------------------------------------------------------------------
 void ResourceManager::release(ResourceLease& p_lease)
 {
-    for (ResourceRequirement const& requirement : p_lease.resources())
+    for (ResourceRequirement const& requirement : p_lease.getResources())
     {
         if (requirement.access == Access::Exclusive)
         {

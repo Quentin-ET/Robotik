@@ -10,10 +10,22 @@
 #include "RobotIK/Common/Config.hpp"
 
 #include <algorithm>
+#include <map>
+#include <sstream>
 
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
+/// A duration for the messages: "5 s", "2.5 s".
+static std::string seconds(Seconds p_time)
+{
+    std::ostringstream text;
+    text << p_time.value() << " s";
+    return text.str();
+}
+
+// -----------------------------------------------------------------------------
 char const* toString(AssertionPhase p_phase)
 {
     switch (p_phase)
@@ -30,10 +42,13 @@ char const* toString(AssertionPhase p_phase)
             return "eventually";
         case AssertionPhase::Sequence:
             return "sequence";
+        case AssertionPhase::Response:
+            return "response";
     }
     return "?";
 }
 
+// -----------------------------------------------------------------------------
 char const* toString(Check::Verdict p_verdict)
 {
     switch (p_verdict)
@@ -44,10 +59,13 @@ char const* toString(Check::Verdict p_verdict)
             return "PASS";
         case Check::Verdict::Failed:
             return "FAIL";
+        case Check::Verdict::NotApplicable:
+            return "N/A";
     }
     return "?";
 }
 
+// -----------------------------------------------------------------------------
 Result<AssertionSpec> readAssertion(ConfigNode const& p_node)
 {
     AssertionSpec spec;
@@ -68,6 +86,8 @@ Result<AssertionSpec> readAssertion(ConfigNode const& p_node)
                                    "within",
                                    "eventually",
                                    "sequence",
+                                   "response",
+                                   "when",
                                    "for",
                                    "unknown",
                                    "stop" },
@@ -78,7 +98,34 @@ Result<AssertionSpec> readAssertion(ConfigNode const& p_node)
     bool eventually = false;
     ROBOTIK_TRY_ASSIGN(eventually, p_node.flag("eventually", false));
     double time = 0.0;
-    if (p_node.has("sequence"))
+    if (p_node.has("response"))
+    {
+        ConfigNode const& response = p_node.at("response");
+        ROBOTIK_TRY(response.checkKeys(
+            { "trigger", "then", "within", "open_at_end" }, "response"));
+        spec.phase = AssertionPhase::Response;
+        spec.condition = response.text("trigger");
+        spec.then = response.text("then");
+        ROBOTIK_TRY_ASSIGN(time, response.number("within", -1.0));
+        if (spec.condition.empty() || spec.then.empty() || !(time >= 0.0) ||
+            !p_node.text("condition").empty())
+        {
+            return failure("a response takes a trigger, a then and a within "
+                           "(seconds, 0 or more), and no condition");
+        }
+        spec.time = Seconds(time);
+        if (std::string const open = response.text("open_at_end");
+            open == "skip")
+        {
+            spec.skip_open_at_end = true;
+        }
+        else if (!open.empty() && open != "fail")
+        {
+            return failure("response.open_at_end must be fail (default) or "
+                           "skip");
+        }
+    }
+    else if (p_node.has("sequence"))
     {
         spec.phase = AssertionPhase::Sequence;
         spec.sequence = p_node.strings("sequence");
@@ -143,15 +190,59 @@ Result<AssertionSpec> readAssertion(ConfigNode const& p_node)
     {
         return failure("an assertion needs a condition");
     }
+    spec.when = p_node.text("when");
+    if (!spec.when.empty() && spec.stop)
+    {
+        return failure("when: is judged at the end of the run: it does not go "
+                       "with stop: true");
+    }
     spec.name = p_node.text("name");
     if (spec.name.empty())
     {
-        spec.name = spec.phase == AssertionPhase::Sequence ? "sequence"
-                                                           : spec.condition;
+        if (spec.phase == AssertionPhase::Sequence)
+        {
+            spec.name = "sequence";
+        }
+        else if (spec.phase == AssertionPhase::Response)
+        {
+            spec.name = spec.condition + " -> " + spec.then;
+        }
+        else
+        {
+            spec.name = spec.condition;
+        }
     }
     return spec;
 }
 
+// -----------------------------------------------------------------------------
+Result<std::vector<AssertionSpec>> readAssertions(ConfigNode const& p_node)
+{
+    std::vector<AssertionSpec> specs;
+    std::size_t number = 0U;
+    for (ConfigNode const& item : p_node.items())
+    {
+        ++number;
+        std::string const where = "assertion " + std::to_string(number) + ": ";
+        Result<std::vector<ConfigNode>> entries = expandForEach(item);
+        if (!entries)
+        {
+            return failure(where + entries.error());
+        }
+        for (ConfigNode const& entry : entries.value())
+        {
+            Result<AssertionSpec> spec = readAssertion(entry);
+            if (!spec)
+            {
+                return failure(where + spec.error());
+            }
+            specs.push_back(spec.take());
+        }
+    }
+    return specs;
+}
+
+// -----------------------------------------------------------------------------
 AssertionEngine::AssertionEngine(std::vector<AssertionSpec> p_specs)
     : m_specs(std::move(p_specs))
 {
@@ -168,10 +259,21 @@ AssertionEngine::AssertionEngine(std::vector<AssertionSpec> p_specs)
         {
             m_conditions.push_back(spec.condition);
         }
+        if (spec.phase == AssertionPhase::Response)
+        {
+            m_conditions.push_back(spec.then);
+        }
+        m_guard.emplace_back();
+        if (!spec.when.empty())
+        {
+            m_guard.back() = m_conditions.size();
+            m_conditions.push_back(spec.when);
+        }
     }
     reset();
 }
 
+// -----------------------------------------------------------------------------
 void AssertionEngine::reset()
 {
     m_checks.clear();
@@ -184,14 +286,22 @@ void AssertionEngine::reset()
         {
             check.expected = "in order";
         }
+        else if (spec.phase == AssertionPhase::Response)
+        {
+            check.expected = "answer within " + seconds(spec.time);
+        }
         m_checks.push_back(std::move(check));
     }
     m_progress.assign(m_specs.size(), 0U);
     m_breach.assign(m_specs.size(), std::nullopt);
     m_answered.assign(m_specs.size(), false);
+    m_triggered.assign(m_specs.size(), false);
+    m_open.assign(m_specs.size(), {});
+    m_answers.assign(m_specs.size(), 0U);
     m_concluded = false;
 }
 
+// -----------------------------------------------------------------------------
 bool AssertionEngine::stopRequested() const
 {
     for (std::size_t i = 0; i < m_specs.size(); ++i)
@@ -204,15 +314,13 @@ bool AssertionEngine::stopRequested() const
     return false;
 }
 
+// -----------------------------------------------------------------------------
 bool AssertionEngine::passed() const
 {
-    return m_concluded &&
-           std::ranges::all_of(
-               m_checks,
-               [](Check const& p_check)
-               { return p_check.verdict == Check::Verdict::Passed; });
+    return m_concluded && std::ranges::all_of(m_checks, accepted);
 }
 
+// -----------------------------------------------------------------------------
 void AssertionEngine::fail(Check& p_check, Seconds p_now, std::string p_why)
 {
     p_check.verdict = Check::Verdict::Failed;
@@ -223,6 +331,7 @@ void AssertionEngine::fail(Check& p_check, Seconds p_now, std::string p_why)
     }
 }
 
+// -----------------------------------------------------------------------------
 void AssertionEngine::judgeAlways(std::size_t p_index,
                                   Seconds p_now,
                                   bool p_holds,
@@ -258,6 +367,7 @@ void AssertionEngine::judgeAlways(std::size_t p_index,
     }
 }
 
+// -----------------------------------------------------------------------------
 void AssertionEngine::judge(std::size_t p_index,
                             Seconds p_now,
                             ConditionProbe const& p_probe,
@@ -314,6 +424,12 @@ void AssertionEngine::judge(std::size_t p_index,
         {
             fail(check, p_now, "'" + spec.sequence[next] + "' never came");
         }
+        return;
+    }
+
+    if (spec.phase == AssertionPhase::Response)
+    {
+        judgeResponse(p_index, p_now, p_probe, p_final);
         return;
     }
 
@@ -396,10 +512,64 @@ void AssertionEngine::judge(std::size_t p_index,
             }
             break;
         case AssertionPhase::Sequence:
+        case AssertionPhase::Response:
             break;
     }
 }
 
+// -----------------------------------------------------------------------------
+void AssertionEngine::judgeResponse(std::size_t p_index,
+                                    Seconds p_now,
+                                    ConditionProbe const& p_probe,
+                                    bool p_final)
+{
+    AssertionSpec const& spec = m_specs[p_index];
+    Check& check = m_checks[p_index];
+    std::vector<Seconds>& open = m_open[p_index];
+    // A condition without answer counts as false here: no trigger, no
+    // answer.
+    Evaluation const trigger = p_probe(m_first[p_index]);
+    bool const triggered = trigger.known && trigger.holds;
+    if (triggered && !m_triggered[p_index])
+    {
+        open.push_back(p_now);
+    }
+    m_triggered[p_index] = triggered;
+    Evaluation const answer = p_probe(m_first[p_index] + 1U);
+    if (answer.known && answer.holds && !open.empty())
+    {
+        check.value = (p_now - open.front()).value();
+        m_answers[p_index] += open.size();
+        open.clear();
+    }
+    check.time = p_now;
+    check.holds = open.empty();
+    check.detail = std::to_string(m_answers[p_index]) + " answered, " +
+                   std::to_string(open.size()) + " waiting";
+    if (!open.empty() && p_now - open.front() > spec.time)
+    {
+        fail(check,
+             p_now,
+             "no answer within " + seconds(spec.time) + " to the trigger at " +
+                 seconds(open.front()));
+        return;
+    }
+    if (!p_final)
+    {
+        return;
+    }
+    if (!open.empty() && !spec.skip_open_at_end)
+    {
+        fail(check,
+             p_now,
+             "the run ended before the answer to the trigger at " +
+                 seconds(open.front()));
+        return;
+    }
+    check.verdict = Check::Verdict::Passed;
+}
+
+// -----------------------------------------------------------------------------
 void AssertionEngine::update(Seconds p_now, ConditionProbe const& p_probe)
 {
     if (m_concluded)
@@ -412,6 +582,7 @@ void AssertionEngine::update(Seconds p_now, ConditionProbe const& p_probe)
     }
 }
 
+// -----------------------------------------------------------------------------
 void AssertionEngine::conclude(Seconds p_now, ConditionProbe const& p_probe)
 {
     if (m_concluded)
@@ -421,6 +592,22 @@ void AssertionEngine::conclude(Seconds p_now, ConditionProbe const& p_probe)
     for (std::size_t i = 0; i < m_specs.size(); ++i)
     {
         judge(i, p_now, p_probe, true);
+        if (!m_guard[i])
+        {
+            continue;
+        }
+        // The guard says whether the assertion speaks of this run at all.
+        Check& check = m_checks[i];
+        Evaluation const guard = p_probe(*m_guard[i]);
+        if (!guard.known)
+        {
+            fail(check, p_now, "when: " + guard.detail);
+        }
+        else if (!guard.holds)
+        {
+            check.verdict = Check::Verdict::NotApplicable;
+            check.detail = "when " + m_specs[i].when + " is false";
+        }
     }
     m_concluded = true;
 }

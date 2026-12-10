@@ -6,8 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file RangeScanner.hpp
-/// A planar lidar: it sends beams in a fan and measures the distance to the
-/// first obstacle on each one.
+/// Measures distances to obstacles around the robot with a set of light beams.
+/// This sensor is called a lidar.
 ///
 /// Mobile robots use it to see walls and obstacles around them.
 ///
@@ -18,8 +18,8 @@
 
 #include "RobotIK/Common/Random.hpp"
 #include "RobotIK/Hal/Measurements.hpp"
-#include "RobotIK/Robot/Sensors/Noise.hpp"
 #include "RobotIK/Robot/LinkRef.hpp"
+#include "RobotIK/Robot/Sensors/Noise.hpp"
 #include "RobotIK/Robot/Sensors/Sensor.hpp"
 
 #include "Compages/World/Entity.hpp"
@@ -55,23 +55,27 @@ struct RangeScannerDesc
     /// Beams longer than this see nothing.
     Length max_range{ 10.0 };
     /// Scan rate in Hz.
-    double frequency = 10.0;
+    Frequency frequency{ 10.0 };
     /// Delay between a scan and its delivery.
     Seconds latency{ 0.0 };
     /// Range channel (SI: m), applied to hits only and saturated to
     /// [0, max_range].
-    NoiseModel noise;
+    NoiseModel<Length> noise;
 };
 
 // ****************************************************************************
-/// 2D lidar casting its beams through the backend
-/// (@ref RobotBackend::raycast) and against the scene objects of the world.
+/// A planar lidar: it measures the distance to the first obstacle along
+/// each beam of a fan, to see walls and obstacles around a mobile robot.
+///
+/// How: in simulation it casts each beam in the physics
+/// (@ref PhysicsWorld::raycast) and against the objects of the world, then
+/// adds the noise.
 ///
 /// @code
 /// auto& lidar = runtime.addSensor<robotik::RangeScanner>(
 ///     "lidar", robotik::RangeScannerDesc{ .parent = "base_link" });
 /// robotik::RangeScanReading const& reading = lidar.getReading();
-/// float const front = reading.ranges[reading.ranges.size() / 2];
+/// Lengthf const front = reading.ranges[reading.ranges.size() / 2];
 /// @endcode
 // ****************************************************************************
 class RangeScanner final: public Sensor
@@ -85,18 +89,19 @@ public:
     RangeScanner(std::string p_name, RangeScannerDesc p_config = {});
 
     // -------------------------------------------------------------------------
-    /// Marks the current scan invalid (the sensor resource failed).
+    /// Marks the current scan invalid: the resource of the sensor failed.
     // -------------------------------------------------------------------------
     void invalidate() override
     {
-        m_scans.current().valid = false;
+        m_scans.getCurrent().valid = false;
     }
 
     // -------------------------------------------------------------------------
-    /// Restarts the noise generator.
-    /// @param p_seed Same seed, same noise.
+    /// Restarts the noise generator (a new run): the same seed gives the
+    /// same noise.
+    /// @param p_seed Seed of the noise.
     // -------------------------------------------------------------------------
-    void seed(Seed p_seed)
+    void setSeed(Seed p_seed)
     {
         m_random = Random(p_seed);
     }
@@ -106,13 +111,14 @@ public:
     // -------------------------------------------------------------------------
     [[nodiscard]] RangeScanReading const& getReading() const
     {
-        return m_scans.current();
+        return m_scans.getCurrent();
     }
 
     // -------------------------------------------------------------------------
-    /// @return The configuration given at construction.
+    /// @return The configuration given at construction (mount, rate,
+    ///   latency, noise).
     // -------------------------------------------------------------------------
-    [[nodiscard]] RangeScannerDesc const& config() const
+    [[nodiscard]] RangeScannerDesc const& getConfig() const
     {
         return m_config;
     }

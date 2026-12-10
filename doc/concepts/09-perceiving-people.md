@@ -6,7 +6,7 @@ A reception robot must know who is in front of it, how far each person is, and w
 
 ## 🧭 The chain
 
-Each step is a stage of the perception pipeline of the mission (`PerceptionPipeline`, `Autonomy/Perception/Detector.hpp`). A stage reads the image and the detections of the stages before it, and adds to them. The last result goes into the beliefs (`WorldModel`):
+Each step is a stage of the perception pipeline of the mission (`PerceptionPipeline`, `Autonomy/Perception/CameraDetector.hpp`). A stage reads the image and the detections of the stages before it, and adds to them. The last result goes into the beliefs (`Beliefs`):
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
     yolo --> depth[DepthEstimator<br/>a 3D point per box]
     depth --> track[PersonTracker<br/>same id from image to image]
     track --> face[FaceIdentity<br/>same id when the person comes back]
-    face --> beliefs[WorldModel<br/>person_1, person_2 ...]
+    face --> beliefs[Beliefs<br/>person_1, person_2 ...]
     beliefs --> tree[Behavior tree<br/>approaching, seen, heard]
 ```
 
@@ -22,7 +22,7 @@ flowchart LR
 
 ## 🎭 First a mock
 
-Without a renderer there is no image: a test in CI, or `RobotIK-Headless`, cannot run a detector. The scenario can then ask for the truth in place of the detectors, as for the objects ([perception fidelity](../reference/glossary.md)):
+Without a renderer there is no image: a test in CI, or `robotik-run`, cannot run a detector. The scenario can then ask for the truth in place of the detectors, as for the objects ([perception fidelity](../reference/glossary.md)):
 
 ```yaml
 perception: { blind: truth }   # true positions when no camera has an image
@@ -85,6 +85,8 @@ The node `Attend` chooses one person among the people seen. Each person gets a s
 
 A `microphone` sensor of the world file hears the sentences of the story said within its range. The robot gets the words of a sentence when the sentence ends, as with a real speech recognizer. The speaker is named as the robot knows it: the person of its beliefs nearest to the voice, within 1 m, or `unknown`. It is a mock of speech recognition and of the direction of the sound, written in the run report. The robot speaks with a `speaker` actuator; its sentences go into the story, so that `(said robot hello)` can start an event.
 
+A sentence of the story may carry its meaning: the slots it tells (`name: Alice Dupont`) and asks. With `hearing: { fidelity: meaning }`, the microphone gives these slots with the words: a second mock, of the understanding. The check-in of Reception reads the slots and asks for the missing ones. With `text`, the robot gets the words only; a language model that finds the slots is future work ([HRI roadmap](../../ROADMAP-HRI.md)).
+
 ## 🚧 Limits
 
 - The networks are trained on photos. The people of the simulator are rendered models: check that the detector finds them. If it does not, the simulator knows the true boxes of the actors, and can make the images to train it again.
@@ -99,8 +101,8 @@ A `microphone` sensor of the world file hears the sentences of the story said wi
 | File | What |
 |------|------|
 | `include/RobotIK/Autonomy/Perception/PersonTracker.hpp` | The tracker |
-| `include/RobotIK/Autonomy/Perception/WorldModel.hpp` | `WorldPerson`, `approachSpeed`, `remember` |
-| `include/RobotIK/Autonomy/Perception/BeliefQueries.hpp` | The queries on the beliefs |
+| `include/RobotIK/Autonomy/Beliefs.hpp` | `WorldPerson`, `approachSpeed`, `remember` |
+| `src/RobotIK/Autonomy/BeliefQueries.hpp` (private) | The queries on the beliefs |
 | `include/RobotIK/Robot/Sensors/Microphone.hpp`, `Robot/Actuators.hpp` | The microphone and the speaker |
 | `demos/Reception/src/PeopleDetectors.cpp` | YOLOX, YuNet and SFace with ONNX Runtime |
 | `demos/Reception/src/ReceptionSkills.cpp` | `LookAt`, `Say`, `Attend`, `Remember` |

@@ -10,17 +10,18 @@
 #include "DiffDrive.hpp"
 #include "Track.hpp"
 
-#include "RobotIK/Autonomy/Perception/Detector.hpp"
+#include "RobotIK/Autonomy/Perception/CameraDetector.hpp"
 #include "RobotIK/Autonomy/Perception/Localization.hpp"
-#include "RobotIK/Robot/Actuators.hpp"
 #include "RobotIK/Autonomy/Skills/Skill.hpp"
+#include "RobotIK/Robot/Actuators.hpp"
 
 #include <cstdint>
 
-// The robot's own belief of its pose: wheel odometry with a calibration
-// error, reset by AprilTag fixes. Once localized, a fix too far from the
-// belief is taken for a misdetection and dropped, unless several in a row
-// disagree: then the belief was wrong and the robot relocalizes.
+// Estimate the robot position from wheel movement. The wheel settings include a
+// calibration error. AprilTag markers correct this estimate. After the first
+// position is known, ignore a marker reading that is too far away. Several such
+// readings in a row mean the estimate is probably wrong; use them to find the
+// position again.
 struct Navigation
 {
     Navigation(Track const& p_track, DriveGeometry const& p_model)
@@ -39,7 +40,9 @@ struct Navigation
 
     // @return False when the fix is rejected.
     bool fix(robotik::Localization const& p_fix, robotik::Seconds p_stamp);
-    void odometry(double p_left, double p_right, double p_dt);
+    void odometry(robotik::AngularVelocity p_left,
+                  robotik::AngularVelocity p_right,
+                  robotik::Seconds p_dt);
 };
 
 // Both wheel motors, commanded as a unicycle.
@@ -49,7 +52,8 @@ struct Wheels
     robotik::Motor& right;
     DriveGeometry const& model;
 
-    void drive(double p_speed, double p_yaw_rate);
+    void drive(robotik::LinearVelocity p_speed,
+               robotik::AngularVelocity p_yaw_rate);
     void stop();
 };
 

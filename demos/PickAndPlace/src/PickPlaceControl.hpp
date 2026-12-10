@@ -6,9 +6,10 @@
 // See LICENSING.md for details.
 
 /// @file PickPlaceControl.hpp
-/// Pick and place as a learning task: observation, action and reward,
-/// shared by the RL plugin (one rendered episode) and RobotIK-PickAndPlaceRL
-/// (a pool of headless environments), plus the scripted policies.
+/// Provides the measurements, commands and score for the pick-and-place
+/// learning task. The plugin shows one episode with graphics.
+/// RobotIK-PickAndPlaceRL runs several worlds without windows. Scripted
+/// controllers use the same task settings.
 #pragma once
 
 #include "RobotIK/Common/Math.hpp"
@@ -54,7 +55,7 @@ void readyPosture(robotik::RobotRuntime& p_robot,
 
 // ****************************************************************************
 /// Cup tip, believed cube and box, their offset, cup state, progress.
-/// The positions are the robot's beliefs (world model, base frame). Only the
+/// The positions are the robot's beliefs (beliefs, base frame). Only the
 /// @c delivered flag reads the ground truth: it is marked privileged.
 // ****************************************************************************
 class PickPlaceObservation final: public robotik::ObservationBuilder

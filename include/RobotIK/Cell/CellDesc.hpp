@@ -6,9 +6,9 @@
 // See LICENSING.md for details.
 
 /// @file CellDesc.hpp
-/// What a robot cell is made of, written in C++: the robots, the tools, the
-/// objects and the people, their sensors and actuators, and how finely the
-/// physics simulates them.
+/// Describes what exists in a robot work area: robots, tools, objects and
+/// people. It also lists their sensors, devices and physics settings. A robot
+/// work area is called a cell.
 ///
 /// A *cell* is the place where robots work (the word industry uses for a
 /// robotised work station). This description is plain data: a program fills
@@ -173,11 +173,11 @@ struct ShapeDesc
 struct Attachment
 {
     /// Entity id.
-    std::string parent;
+    std::string parent{};
     /// Link of the parent (empty: its origin).
-    std::string parent_frame;
+    std::string parent_frame{};
     /// Own link that lands on the parent frame (empty: own origin).
-    std::string frame;
+    std::string frame{};
     /// Offset of @ref frame in the parent frame.
     Pose transform{ Vector3::ZERO, Quaternion{} };
 };
@@ -194,24 +194,24 @@ struct Attachment
 struct ActorDesc
 {
     /// Height of the body (m); places the default @c head frame.
-    double height = 1.75;
+    Length height{ 1.75 };
     /// Radius of the body seen from above (m): @c (at a b) counts from it.
-    double radius = 0.25;
+    Length radius{ 0.25 };
     /// Speed of @c walk (m/s).
-    double walk_speed = 1.3;
+    LinearVelocity walk_speed{ 1.3 };
     /// Speed of @c run (m/s).
-    double run_speed = 3.0;
+    LinearVelocity run_speed{ 3.0 };
     /// Fastest turn (rad/s).
-    double turn_rate = 3.0;
+    AngularVelocity turn_rate{ 3.0 };
     /// Tightest circle it walks on (m). The legs keep stepping while it
     /// turns: a person does not spin on the spot.
-    double turn_radius = 0.4;
+    Length turn_radius{ 0.4 };
     /// Turn of the model about Z so that it faces +X (rad).
-    double model_yaw = 0.0;
+    Radians model_yaw{ 0.0 };
     /// Scale of the model.
     double model_scale = 1.0;
     /// Time a clip takes to fade into the next one (s).
-    double fade = 0.3;
+    Seconds fade{ 0.3 };
     /// Clip of the model file for each role: idle, walk, run, talk, and any
     /// name a @c play action uses. A role without a clip plays nothing.
     std::map<std::string, std::string, std::less<>> clips;
@@ -254,7 +254,7 @@ struct EntityDesc
     std::string kind;
     /// Asset id or path, as written.
     std::string model_ref;
-    /// URDF file, empty for a primitive.
+    /// Robot model file; empty for a shape created directly.
     std::filesystem::path model;
     /// Primitive geometry, when there is no model.
     std::optional<ShapeDesc> shape;
@@ -265,8 +265,8 @@ struct EntityDesc
     /// How the physics backend treats it.
     Physics physics = Physics::None;
     /// Mass of a primitive body (kg).
-    double mass = 1.0;
-    /// Sliding friction; negative keeps the URDF value.
+    Mass mass{ 1.0 };
+    /// Sliding friction. A negative value keeps the value from the model file.
     double friction = -1.0;
     /// Uniform offsets [min, max] per axis (m), drawn at each reset.
     std::array<std::array<double, 2>, 3> randomize{};
@@ -299,12 +299,30 @@ struct EntityDesc
 /// robotik::CellDesc world;
 /// world.entities.push_back({ .id = "arm", .type = robotik::EntityDesc::Type::Robot,
 ///                            .model = "arm.urdf" });
-/// robotik::EntityDesc const& robot = robotik::firstRobot(world);
-/// (void)robotik::mountTool(world, "gripper");  // swap the tool of the first robot
+/// robotik::EntityDesc const& robot = robotik::onlyRobot(world);
+/// (void)robotik::mountTool(world, "gripper");  // swap the tool of the robot
 /// @endcode
 // ****************************************************************************
 struct PhysicsSpec
 {
+    // ------------------------------------------------------------------------
+    /// What simulates the world (@c backend:).
+    // ------------------------------------------------------------------------
+    enum class Backend : std::uint8_t
+    {
+        Mujoco,   ///< MuJoCo, in the process.
+        External, ///< Another simulator: see @ref ExternalWorld.
+    };
+
+    /// What simulates the world.
+    Backend backend = Backend::Mujoco;
+    /// Metrics that the other simulator sends (@c metrics:), for an
+    /// external backend: the conditions may read them, 0 until sent.
+    std::vector<std::string> external_metrics;
+    /// Queries that the other simulator answers (@c queries:), for an
+    /// external backend, such as @c skill_succeeded when it runs the skills:
+    /// they replace the queries of RobotIK of the same name, 0 until sent.
+    std::vector<std::string> external_queries;
     /// Level of everything not in @ref overrides.
     PhysicsFidelity fidelity = PhysicsFidelity::Abstract;
     /// Level per world entity or actuator id.
@@ -315,10 +333,12 @@ struct PhysicsSpec
 /// @param p_id Entity or actuator id.
 /// @return Its level.
 // -------------------------------------------------------------------------
-[[nodiscard]] inline PhysicsFidelity fidelityOf(PhysicsSpec const& p_physics, std::string_view p_id)
+[[nodiscard]] inline PhysicsFidelity fidelityOf(PhysicsSpec const& p_physics,
+                                                std::string_view p_id)
 {
     auto const found = p_physics.overrides.find(p_id);
-    return found == p_physics.overrides.end() ? p_physics.fidelity : found->second;
+    return found == p_physics.overrides.end() ? p_physics.fidelity
+                                              : found->second;
 }
 
 // -------------------------------------------------------------------------
@@ -326,11 +346,17 @@ struct PhysicsSpec
 /// @param p_b Id of the other side.
 /// @return Level of an interaction: the most detailed of its two sides.
 // -------------------------------------------------------------------------
-[[nodiscard]] inline PhysicsFidelity fidelityBetween(PhysicsSpec const& p_physics, std::string_view p_a,
-                                   std::string_view p_b)
+[[nodiscard]] inline PhysicsFidelity
+fidelityBetween(PhysicsSpec const& p_physics,
+                std::string_view p_a,
+                std::string_view p_b)
 {
     return std::max(fidelityOf(p_physics, p_a), fidelityOf(p_physics, p_b));
 }
+
+/// Id of the devices fixed to the cell (world file @c cell:): their
+/// resources are @c cell.<device>, so no entity may take this id.
+inline constexpr std::string_view CELL_DEVICES = "cell";
 
 // ****************************************************************************
 /// Everything a @ref RoboticCell is built from.
@@ -354,6 +380,13 @@ struct CellDesc
     double floor_friction = 1.0;
     /// Every entity, in file order.
     std::vector<EntityDesc> entities;
+    /// Sensors fixed to the cell, not to a robot (world file @c cell:): a
+    /// camera above the table. Their @c parent is empty: the pose of a
+    /// camera is in the world frame. Camera, range scanner, microphone.
+    std::vector<SensorDesc> sensors;
+    /// Actuators fixed to the cell (a speaker); a plugin adds its own in C++
+    /// (@c RoboticCell::getDevices).
+    std::vector<ActuatorDesc> actuators;
     /// Physics fidelity of the entities (the scenario chooses it).
     PhysicsSpec physics;
     /// Packs the models were resolved with; scenario logics resolve their own
@@ -366,13 +399,17 @@ struct CellDesc
 /// @param p_id Entity id.
 /// @return The entity, or null.
 // ----------------------------------------------------------------------------
-[[nodiscard]] EntityDesc const* findEntity(CellDesc const& p_world, std::string_view p_id);
+[[nodiscard]] EntityDesc const* findEntity(CellDesc const& p_world,
+                                           std::string_view p_id);
 
 // ----------------------------------------------------------------------------
-/// @param p_world A world with one robot at least (the readers check it).
-/// @return The first robot entity.
+/// The robot of a world that has one. A world with several robots has no
+/// implicit one: walk @ref robotsOf or find one by id (@ref findEntity).
+/// @param p_world A world with one robot.
+/// @return The robot entity.
+/// @throws std::logic_error when the world has several robots.
 // ----------------------------------------------------------------------------
-[[nodiscard]] EntityDesc const& firstRobot(CellDesc const& p_world);
+[[nodiscard]] EntityDesc const& onlyRobot(CellDesc const& p_world);
 
 // ----------------------------------------------------------------------------
 /// @param p_world World to search.
@@ -382,31 +419,46 @@ struct CellDesc
 
 // ----------------------------------------------------------------------------
 /// @param p_world World to search.
-/// @param p_robot Robot id; empty for the first robot.
+/// @param p_robot Robot id; empty for the only robot (throws
+///   std::logic_error when there are several).
 /// @return Tool attached to the flange of that robot, or null.
 // ----------------------------------------------------------------------------
 [[nodiscard]] EntityDesc const* mountedTool(CellDesc const& p_world,
                                             std::string_view p_robot = {});
 
 // ----------------------------------------------------------------------------
-/// The tool of a robot as the runtime and the physics mount it: its URDF,
-/// and the links of its @c attach: block (@c parent: @c robot.flange,
-/// @c frame: @c tool_mount); a missing link name keeps the default of
-/// @ref ToolMount.
+/// Describe the mounted tool for the robot runtime and physics. Read its robot
+/// model file and attachment links from @c attach. The @c parent is the robot
+/// flange; @c frame is the tool mounting frame. Missing link names use the @ref
+/// ToolMount defaults.
 /// @param p_world World to search.
-/// @param p_robot Robot id; empty for the first robot.
+/// @param p_robot Robot id; empty for the only robot (throws
+///   std::logic_error when there are several).
 /// @return The mount, without URDF when the robot has no tool.
 // ----------------------------------------------------------------------------
 [[nodiscard]] ToolMount toolMountOf(CellDesc const& p_world,
                                     std::string_view p_robot = {});
 
 // ----------------------------------------------------------------------------
+/// Tells whether a shaped prop is handled by the physics engine: a prop
+/// with rigid physics, a box that a rigid gripper can take, or a container
+/// that can receive rigid objects. It reads the description only. See
+/// doc/reference/scenario-file.md, "Physics fidelity".
+/// @param p_world World of the prop.
+/// @param p_prop An entity of @p p_world.
+/// @return False for anything else than a prop with a shape.
+// ----------------------------------------------------------------------------
+[[nodiscard]] bool isRigidProp(CellDesc const& p_world,
+                               EntityDesc const& p_prop);
+
+// ----------------------------------------------------------------------------
 /// Changes the tool of a robot. The previous tool of that robot goes back to
 /// storage.
 /// @param p_world World to change.
 /// @param p_id Tool id; empty removes the tool.
-/// @param p_robot Robot id; empty for the first robot.
-/// @return Fails for an unknown tool or robot.
+/// @param p_robot Robot id; empty for the only robot.
+/// @return Fails for an unknown tool or robot, or an empty @p p_robot in a
+///   world with several robots.
 // ----------------------------------------------------------------------------
 [[nodiscard]] Result<void> mountTool(CellDesc& p_world,
                                      std::string_view p_id,

@@ -8,9 +8,9 @@
 // @file FlyBrain.hpp
 // Closed-loop flyer: a reflex rule, or the Shiu neuron model.
 //
-// Neither path knows MuJoCo, Compages or the URDF. The default Shiu circuit
-// is a small sensorimotor stand-in. @ref FlyBrain::loadConnectome replaces
-// it with a FlyWire edge list.
+// Both controllers work without MuJoCo, Compages or the robot model file. The
+// default Shiu circuit is a small example that links sensors to movement. @ref
+// FlyBrain::loadConnectome replaces it with connections from FlyWire.
 #pragma once
 
 #include "FlyTypes.hpp"
@@ -71,7 +71,7 @@ public:
     /// @ref Agent entry. The observation must hold
     /// @ref FlyObservation::SIZE floats.
     // ------------------------------------------------------------------------
-    robotik::Action update(robotik::Observation const& p_observation,
+    robotik::AgentAction update(robotik::AgentObservation const& p_observation,
                            robotik::Seconds p_dt) override;
 
     // ------------------------------------------------------------------------

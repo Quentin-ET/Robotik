@@ -19,7 +19,7 @@ In this tutorial, a tree runs three skills: `Home`, then `Wave`, then `Home` aga
 Run the scenario `skills` with the option `--trace`. This option writes one line each time a skill ends:
 
 ```bash
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/HelloWorld/scenarios/skills.scenario.yaml --trace
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/HelloWorld/scenarios/skills.scenario.yaml --trace
 ```
 
 ```text
@@ -79,7 +79,7 @@ robotik::Status WaveSkill::tick(robotik::RobotContext& p_context,
     robotik::JointSet& joints = p_context.robot.getJoints();
     robotik::Radians const target((m_waves % 2 == 0) ? 0.5 : -0.5);
     joints.moveTo(m_base, target);
-    if (joints.reached(m_base, robotik::Radians(0.02)))
+    if (joints.hasReached(m_base, robotik::Radians(0.02)))
     {
         ++m_waves;
     }

@@ -284,13 +284,13 @@ s.save(f"{C}/robot-backends.svg")
 
 # Concept 06: perception pipeline
 s = Svg(900, 330, "The perception pipeline",
-        "The camera gives a CameraFrame. The PerceptionPipeline runs its detectors (color, AprilTag, depth) and gives detections. The detections update the WorldModel: the beliefs.",
+        "The camera gives a CameraFrame. The PerceptionPipeline runs its detectors (color, AprilTag, depth) and gives detections. The detections update the Beliefs: the beliefs.",
         "From an image to a belief")
 s.box(32, 70, 140, 60, "Camera", [], "box", center=True)
 s.box(206, 70, 160, 60, "CameraFrame", [], "box", center=True)
 s.box(400, 70, 200, 60, "PerceptionPipeline", [], "box", center=True)
 s.box(634, 70, 120, 60, "Detections", [], "box", center=True)
-s.box(728, 160, 140, 60, "WorldModel", [], "box", center=True)
+s.box(728, 160, 140, 60, "Beliefs", [], "box", center=True)
 s.arrow([(172, 100), (201, 100)]); s.arrow([(366, 100), (395, 100)]); s.arrow([(600, 100), (629, 100)])
 s.arrow([(754, 100), (798, 100), (798, 155)])
 for i, (d, k) in enumerate([("ColorDetector (plugin)", "yours"), ("AprilTagDetector (plugin)", "yours"), ("DepthEstimator", "box")]):
@@ -326,10 +326,10 @@ s.save(f"{C}/rendering.svg")
 
 # Concept 06: hosts and plugins
 s = Svg(900, 355, "Hosts and plugins",
-        "RobotIK-Simulator and RobotIK-Headless are the two hosts. A PluginSession reads the catalog and the packs, loads the plugin library with dlopen, and runs its lifecycle. The plugin binds its scenario logic to the Simulation of librobotik-core.",
+        "robotik-sim and robotik-run are the two hosts. A PluginSession reads the catalog and the packs, loads the plugin library with dlopen, and runs its lifecycle. The plugin binds its scenario logic to the Simulation of librobotik-core.",
         "Two hosts, one plugin border")
-s.box(150, 64, 260, 56, "RobotIK-Simulator", [], "box", center=True)
-s.box(490, 64, 260, 56, "RobotIK-Headless", [], "box", center=True)
+s.box(150, 64, 260, 56, "robotik-sim", [], "box", center=True)
+s.box(490, 64, 260, 56, "robotik-run", [], "box", center=True)
 s.text(770, 96, "the two hosts", "note")
 s.arrow([(280, 120), (280, 140), (450, 140), (450, 170)])
 s.arrow([(620, 120), (620, 140), (450, 140)], "line")

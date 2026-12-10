@@ -13,6 +13,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// An argument that matches anything: a free variable, or a nested
 /// term the schema does not read.
 static bool wildcard(std::string const& p_arg)
@@ -20,6 +21,7 @@ static bool wildcard(std::string const& p_arg)
     return p_arg.empty() || p_arg.front() == '?';
 }
 
+// -----------------------------------------------------------------------------
 /// Two atoms may be the same ground atom.
 static bool unify(Atom const& p_a, Atom const& p_b)
 {
@@ -38,6 +40,7 @@ static bool unify(Atom const& p_a, Atom const& p_b)
     return true;
 }
 
+// -----------------------------------------------------------------------------
 /// Some atom of @p_a may be some atom of @p_b.
 static bool overlap(std::vector<Atom> const& p_a, std::vector<Atom> const& p_b)
 {
@@ -46,10 +49,11 @@ static bool overlap(std::vector<Atom> const& p_a, std::vector<Atom> const& p_b)
         [&](Atom const& p_x)
         {
             return std::ranges::any_of(
-                p_b, [&](Atom const& p_y) { return unify(p_x, p_y); });
+                p_b, [&](Atom const& p_y) noexcept { return unify(p_x, p_y); });
         });
 }
 
+// -----------------------------------------------------------------------------
 /// One event reads what the other changes, or both change it.
 static bool interfere(ActionSchema::Phase const& p_a,
                       ActionSchema::Phase const& p_b)
@@ -58,6 +62,7 @@ static bool interfere(ActionSchema::Phase const& p_a,
            overlap(p_a.writes, p_b.writes);
 }
 
+// -----------------------------------------------------------------------------
 /// Both need a resource, and one of them alone.
 static bool contend(std::vector<ResourceRequirement> const& p_a,
                     std::vector<ResourceRequirement> const& p_b)
@@ -106,8 +111,8 @@ StepFootprint footprint(ActionSchema const& p_action,
     result.start = { ground(p_action.start.reads),
                      ground(p_action.start.writes) };
     result.end = { ground(p_action.end.reads), ground(p_action.end.writes) };
-    result.start_time = p_step.start;
-    result.end_time = p_step.start + p_step.duration;
+    result.start_coordinate = p_step.start;
+    result.end_coordinate = p_step.start + p_step.duration;
     return result;
 }
 
@@ -124,8 +129,8 @@ std::vector<StepOrder> orderSteps(std::span<StepFootprint const> p_steps)
     }
     auto time = [&](PlanEvent const& p_event)
     {
-        return p_event.end ? p_steps[p_event.step].end_time
-                           : p_steps[p_event.step].start_time;
+        return p_event.end ? p_steps[p_event.step].end_coordinate
+                           : p_steps[p_event.step].start_coordinate;
     };
     std::ranges::stable_sort(
         events,

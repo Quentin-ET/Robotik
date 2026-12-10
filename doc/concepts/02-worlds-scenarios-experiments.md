@@ -51,6 +51,7 @@ The name of a file says its role: `<name>.<role>.yaml`. You see what a file is w
 | Double extension | Role | Example |
 |------------------|------|---------|
 | `.world.yaml` | world | `worlds/arm.world.yaml` |
+| `.robot.yaml` | a robot ready for a world: model, home, devices ([Reuse a robot](../reference/world-file.md#-reuse-a-robot-the-robot-file)) | `worlds/arm.robot.yaml`, `robotik.pollen.microduck` |
 | `.scenario.yaml` | scenario | `scenarios/wave.scenario.yaml` |
 | `.rl.yaml` | scenario driven by a learned policy (reinforcement learning) | `scenarios/pick_and_place.rl.yaml` |
 | `.bt.yaml` | behavior tree | `scenarios/skills.bt.yaml` |
@@ -58,6 +59,7 @@ The name of a file says its role: `<name>.<role>.yaml`. You see what a file is w
 | `.trajectory.yaml` | trajectory ([Trajectories](../reference/scenario-file.md#-trajectories)) | `scenarios/trajectories/red_stroke.trajectory.yaml` |
 | `.story.yaml` | places and behaviors a story imports ([Behaviors](../reference/story-file.md#-behaviors-written-once)) | `scenarios/hall.story.yaml` |
 | `.experiment.yaml` | experiment | `experiments/hello.experiment.yaml` |
+| `.regressions.yaml` | runs that failed once, played first by an experiment ([Play the failures again](../reference/experiment-file.md#-play-the-failures-again)) | `experiments/hello.regressions.yaml` |
 
 Rules:
 
@@ -74,6 +76,25 @@ Rules:
 - `plugin.yaml` and `pack.yaml` keep their fixed names.
 - It is a convention: the loaders read the content and do not refuse a file for its name. An older `wave.yml` still loads.
 
+## 🎲 Many runs from one scenario
+
+A robot among people meets many situations. The visitor gives a name or not, comes early or late, and the host is here or not. Three such choices give 4 × 7 × 2 = 56 situations. Ten choices give thousands. One file per situation does not scale, and nobody keeps thousands of files right.
+
+RobotIK writes each part once and lets the computer build the combinations, as Esterel builds the product of small parallel programs:
+
+| Part | Written once, in | Says |
+|------|------------------|------|
+| Inputs | the scenario (`inputs:`, `constraints:`) | what changes from one run to the next, and its limits |
+| Environment | the story | how the people react, whatever the values |
+| Oracle | the assertions (`when:`, `response:`) | what must hold, as a function of the values |
+| Choice of runs | the experiment (`generate:`) | which combinations to play |
+
+The experiment does not need every combination. Most faults come from one value or from two values together. `pairwise` plays a small set of runs where every pair of values of two inputs appears at least once: for the 56 situations above, 28 runs (4 × 7: each pair of the two largest inputs once). The gain grows with the number of inputs: ten inputs of three values give 59049 combinations, and 15 runs can cover every pair. RobotIK looks at 20000 combinations at most for now: past that, fix some inputs or draw `random` runs. A failed run keeps its values and its seed, so it can be played again alone, and a regressions file keeps it in the tests ([Play the failures again](../reference/experiment-file.md#-play-the-failures-again)).
+
+What it costs: an assertion must say when it applies (`when:`), or it fails in runs that it does not speak of. And a pair of values that only fails with a third value can stay unseen: add `strategy: all` on the inputs that matter, or `random` runs.
+
+The keys: [inputs](../reference/scenario-file.md#-inputs), [assertions that depend on the run](../reference/scenario-file.md#-assertions-that-depend-on-the-run), [generated cases](../reference/experiment-file.md#-generated-cases).
+
 ## 🔍 Truth, description and belief
 
 Three things must not be mixed:
@@ -82,7 +103,7 @@ Three things must not be mixed:
 |--|------------|-----------------|
 | **Ground truth** | The real state of the simulated world: `RoboticCell::requirePose`, `RoboticCell::requireQuery` | Assertions, reports, the RL reward |
 | **Description** | The world as the file describes it at the start: `RoboticCell::requireDescribedPose`, `Mission::requireTrajectory` | The scenario logic, to plan (like a map given to a real robot) |
-| **Belief** | What the robot thinks: the `WorldModel`, filled by perception | The skills, through `RobotContext` |
+| **Belief** | What the robot thinks: the `Beliefs`, filled by perception | The skills, through `RobotContext` |
 
 Skills see only the `RobotContext`: **they cannot cheat**. The ground truth goes into the belief only when the scenario asks for it, with a **perception fidelity**, as the physics has its own fidelity:
 
@@ -106,6 +127,6 @@ perception:
 
 The old key `oracle` is still read: `always` is `fidelity: truth`, `when_blind` is `blind: truth`, `never` is the default.
 
-**Frame of the beliefs.** With one robot, the beliefs are in its base frame. With several robots, they share the beliefs in the **world frame**: each camera turns its detections into the world with the base pose of its robot, and a skill brings a belief into its own base with `context.robot.getBase().pose.inverse() * belief` (`Mission::beliefFrame()` says which frame is used).
+**Frame of the beliefs.** With one robot, the beliefs are in its base frame. With several robots, they share the beliefs in the **world frame**: each camera turns its detections into the world with the base pose of its robot, and a skill brings a belief into its own base with `robotik::toBase(context, belief)`, in both cases (`robotik::beliefFrame(mission)` says which frame is used).
 
 **Judge the beliefs too.** The assertions read the truth, so they see a mistake of the robot only by its effect, often at the end. To see a wrong belief when it happens (a cup labelled with the wrong cube, a lost localization), compare the belief with the truth: `(believed ...)`, `(belief_error e)`, `(base_error robot)`, with a tolerance for the latency of the belief ([Check what the robot believes](../reference/scenario-file.md#-check-what-the-robot-believes)). The base a skill reads is a belief as well: `localization: truth` makes it the true base, a mock that the report states ([Localization](../reference/scenario-file.md#-localization)).

@@ -7,9 +7,10 @@
 
 #pragma once
 
+#include "DuckDriver.hpp"
 #include "DuckPolicy.hpp"
 
-#include "RobotIK/Mission/ScenarioLogic.hpp"
+#include "RobotIK/Robot/Joints.hpp"
 
 #include <array>
 #include <memory>
@@ -18,22 +19,21 @@
 // ****************************************************************************
 /// A Microduck walks by a learned policy (velstand, 14 servos).
 ///
-/// Setup asks the core for a floating base without gravity compensation, at
-/// the physics step of the policy, and gives every servo the PD gain and the
-/// rotor inertia of the training model. The core then builds the physics
-/// with the bodies of the world (the room). The skills share the resource
-/// "body":
-/// @li @c Stand holds the home posture (parameters.stand_duration);
-/// @li @c Walk runs the policy with the command (parameters.vx, vy, yaw_rate)
-///     for parameters.walk_duration; a panel may change the command;
-/// @li @c Forward and @c TurnLeft run it with a fixed command
-///     (parameters.forward_speed, forward_duration, turn_rate, turn_duration).
+/// Setup lets the robot base move freely and disables gravity compensation. It
+/// uses the learned controller physics interval, motor gains and rotor inertia.
+/// The core then builds the physics with the objects in the room. All skills
+/// reserve "body":
+/// @li @c Stand holds the home posture for parameters.stand_duration.
+/// @li @c Walk follows parameters.vx, vy and yaw_rate for
+/// parameters.walk_duration. A panel can change the command during the run.
+/// @li @c Forward and @c TurnLeft use fixed commands from
+/// parameters.forward_speed, forward_duration, turn_rate and turn_duration.
 ///
 /// Metrics, from the ground truth of the trunk: duck.height_min (m),
 /// duck.distance (m, path length in the plane, sway included) and
 /// duck.displacement (m, from the start to now, in the plane).
 // ****************************************************************************
-class DuckLogic final: public robotik::ScenarioLogic
+class DuckLogic final: public DuckDriver
 {
 public:
 
@@ -45,28 +45,22 @@ public:
     void measure(robotik::Mission const& p_mission,
                  robotik::Metrics& p_metrics) const override;
 
-    /// Command of the Walk skill: forward (m/s), lateral (m/s), yaw
-    /// rate (rad/s). Starts from the scenario parameters; a panel may change it
-    /// while the duck walks.
-    [[nodiscard]] std::array<double, 3>& command()
+    /// Steps the physics at the rate of the training, whatever the host
+    /// rate; a slow frame does not pile up a lag never caught up.
+    void advance(robotik::Simulation& p_simulation,
+                 robotik::Seconds p_dt) override;
+    [[nodiscard]] char const* getSource() const override
     {
-        return m_command;
+        return "Policy in RobotIK (MuJoCo)";
     }
-
-    /// Trunk height now (m), ground truth.
-    [[nodiscard]] double height() const
+    [[nodiscard]] robotik::Length getHeight() const override
     {
-        return m_height;
+        return robotik::Length(m_height);
     }
-    [[nodiscard]] double distance() const
+    /// Path length in the plane, sway included.
+    [[nodiscard]] robotik::Length getDistance() const override
     {
-        return m_distance;
-    }
-
-    /// Physics step of the backend.
-    [[nodiscard]] robotik::Seconds physicsStep() const
-    {
-        return m_step;
+        return robotik::Length(m_distance);
     }
 
 private:
@@ -74,13 +68,17 @@ private:
     std::unique_ptr<DuckPolicy> m_policy;
     /// Ground truth reference of the trunk: "<robot id>.trunk_base".
     std::string m_base;
+    /// Head yaw joint, for the duck.head_yaw metric (rad).
+    robotik::JointId m_head_yaw{};
+    double m_head_yaw_now = 0.0;
     robotik::Seconds m_step{ 0.005 };
 
-    std::array<double, 3> m_command{};
     /// Fixed commands of Forward and TurnLeft.
-    std::array<double, 3> m_forward{};
-    std::array<double, 3> m_turn{};
+    robotik::PlanarVelocity m_forward{};
+    robotik::PlanarVelocity m_turn{};
 
+    /// Host time not yet simulated (s).
+    double m_lag = 0.0;
     double m_height = 0.0;
     double m_height_min = 0.0;
     double m_distance = 0.0;

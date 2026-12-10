@@ -12,9 +12,12 @@
 #include "RobotIK/Package/Scenario/PackagePath.hpp"
 #include "RobotIK/Package/Scenario/Trajectory.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
+// -----------------------------------------------------------------------------
 /// The experiment case with this id.
 static robotik::ExperimentCase const&
 find(robotik::Experiment const& p_experiment, std::string const& p_id)
@@ -29,6 +32,7 @@ find(robotik::Experiment const& p_experiment, std::string const& p_id)
     throw std::invalid_argument(p_id);
 }
 
+// -----------------------------------------------------------------------------
 /// Writes @p_text in experiments/ of a throwaway package.
 static std::filesystem::path write(std::string const& p_name,
                                    std::string const& p_text)
@@ -42,6 +46,7 @@ static std::filesystem::path write(std::string const& p_name,
     return path;
 }
 
+// -----------------------------------------------------------------------------
 TEST(Experiment, ReadsCasesSeedsAndEvaluation)
 {
     std::filesystem::path const file =
@@ -57,6 +62,7 @@ TEST(Experiment, ReadsCasesSeedsAndEvaluation)
     EXPECT_EQ(experiment.metrics.size(), 6U);
 }
 
+// -----------------------------------------------------------------------------
 TEST(Experiment, CaseAppliesOverridesFaultsAndAssertions)
 {
     robotik::Experiment const painting = robotik::loadExperiment(
@@ -84,6 +90,7 @@ TEST(Experiment, CaseAppliesOverridesFaultsAndAssertions)
     EXPECT_DOUBLE_EQ(robotik::findEntity(wide.cell, "red_cube")->randomize[0][1], 0.05);
 }
 
+// -----------------------------------------------------------------------------
 TEST(Experiment, InvalidFilesAreRefused)
 {
     std::filesystem::path const twice = write(
@@ -101,6 +108,318 @@ TEST(Experiment, InvalidFilesAreRefused)
     EXPECT_FALSE(robotik::loadExperiment(setup));
 }
 
+// -----------------------------------------------------------------------------
+/// An experiment of two cases with two seeds and a regressions file.
+static robotik::Experiment
+regressionExperiment(std::string const& p_regressions)
+{
+    std::filesystem::path const regressions =
+        write("robotik_runs.regressions.yaml", p_regressions);
+    std::filesystem::remove(regressions.parent_path() /
+                            "missing.regressions.yaml");
+    std::filesystem::path const file = write(
+        "robotik_runs.experiment.yaml",
+        "experiment:\n  id: runs\n  seeds: [1, 2]\n"
+        "  regressions: experiments/robotik_runs.regressions.yaml\n"
+        "  cases:\n"
+        "    - { id: a, scenario: s.scenario.yaml, inputs: { x: 1, y: low } }\n"
+        "    - { id: b, scenario: s.scenario.yaml }\n");
+    return robotik::loadExperiment(file).take();
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, PlaysItsRegressionsFirst)
+{
+    robotik::Experiment const experiment = regressionExperiment(
+        "regressions:\n  - { case: a, seed: 7, inputs: { x: \"3\" } }\n");
+    EXPECT_EQ(find(experiment, "a").inputs.at("y"), "low");
+    std::vector<robotik::ExperimentRun> const runs =
+        robotik::planRuns(experiment, std::nullopt);
+    ASSERT_EQ(runs.size(), 5U);
+    EXPECT_EQ(runs[0].case_id, "a");
+    EXPECT_EQ(runs[0].seed, 7U);
+    EXPECT_EQ(runs[1].seed, 1U);
+    EXPECT_EQ(runs[4].case_id, "b");
+    // A seed given to robotik-run replaces the seeds of the experiment, not
+    // those of the regressions.
+    std::vector<robotik::ExperimentRun> const seeded =
+        robotik::planRuns(experiment, 9U);
+    ASSERT_EQ(seeded.size(), 3U);
+    EXPECT_EQ(seeded[0].seed, 7U);
+    EXPECT_EQ(seeded[2].seed, 9U);
+    // The values of the run win over those of the case.
+    robotik::ExperimentCase const replay =
+        robotik::caseOf(experiment, runs[0]).take();
+    EXPECT_EQ(replay.inputs.at("x"), "3");
+    EXPECT_EQ(replay.inputs.at("y"), "low");
+
+    std::filesystem::path const unknown =
+        write("robotik_unknown.experiment.yaml",
+              "experiment:\n  id: runs\n"
+              "  regressions: experiments/robotik_runs.regressions.yaml\n"
+              "  cases: [ { id: b, scenario: s.scenario.yaml } ]\n");
+    robotik::Result<robotik::Experiment> const refused =
+        robotik::loadExperiment(unknown);
+    ASSERT_FALSE(refused);
+    EXPECT_NE(refused.error().find("the experiment has no case 'a'"),
+              std::string::npos)
+        << refused.error();
+    std::filesystem::path const role =
+        write("robotik_role.experiment.yaml",
+              "experiment:\n  id: runs\n  regressions: experiments/runs.yaml\n"
+              "  cases: [ { id: b, scenario: s.scenario.yaml } ]\n");
+    EXPECT_FALSE(robotik::loadExperiment(role));
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, ReadsTheFailedRunsOfItsReport)
+{
+    robotik::Experiment const experiment =
+        regressionExperiment("regressions: []\n");
+    robotik::RunReport report;
+    report.experiment = "runs";
+    robotik::RunRecord passed;
+    passed.case_id = "a";
+    passed.seed = 1U;
+    passed.passed = true;
+    robotik::RunRecord failed = passed;
+    failed.passed = false;
+    failed.seed = 2U;
+    failed.inputs = { { "x", "a \"b\"" }, { "y", "low" } };
+    report.runs = { passed, failed };
+    std::filesystem::path const path =
+        std::filesystem::temp_directory_path() / "robotik_runs_report.json";
+    {
+        std::ofstream file(path);
+        robotik::writeJson(report, file);
+    }
+    std::vector<robotik::ExperimentRun> const runs =
+        robotik::readFailedRuns(experiment, path).take();
+    ASSERT_EQ(runs.size(), 1U);
+    EXPECT_EQ(runs[0].case_id, "a");
+    EXPECT_EQ(runs[0].seed, 2U);
+    EXPECT_EQ(runs[0].inputs.at("x"), "a \"b\"");
+
+    report.experiment = "other";
+    {
+        std::ofstream file(path);
+        robotik::writeJson(report, file);
+    }
+    robotik::Result<std::vector<robotik::ExperimentRun>> const other =
+        robotik::readFailedRuns(experiment, path);
+    ASSERT_FALSE(other);
+    EXPECT_NE(other.error().find("the report of 'other'"), std::string::npos);
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, KeepsEachFailureOnce)
+{
+    robotik::Experiment experiment = regressionExperiment("regressions: []\n");
+    robotik::RunReport report;
+    report.experiment = "runs";
+    robotik::RunRecord failed;
+    failed.case_id = "b";
+    failed.seed = 4U;
+    failed.inputs = { { "x", "say \"hi\"" } };
+    report.runs = { failed, failed };
+    EXPECT_EQ(robotik::keepFailures(experiment, report).take(), 1U);
+    // Read again: the file holds the run, and keeping it again adds nothing.
+    experiment = robotik::loadExperiment(experiment.file).take();
+    ASSERT_EQ(experiment.regression_runs.size(), 1U);
+    EXPECT_EQ(experiment.regression_runs[0].case_id, "b");
+    EXPECT_EQ(experiment.regression_runs[0].seed, 4U);
+    EXPECT_EQ(experiment.regression_runs[0].inputs.at("x"), "say \"hi\"");
+    EXPECT_EQ(robotik::keepFailures(experiment, report).take(), 0U);
+
+    experiment.regressions.clear();
+    EXPECT_FALSE(robotik::keepFailures(experiment, report));
+}
+
+// -----------------------------------------------------------------------------
+/// An experiment of one case that generates its runs from a scenario with
+/// four inputs and a constraint.
+static robotik::Result<robotik::Experiment>
+generatedExperiment(std::string const& p_case)
+{
+    std::filesystem::path const package =
+        write("robotik_unused.yaml", "").parent_path().parent_path();
+    std::filesystem::create_directories(package / "scenarios");
+    std::ofstream(package / "scenarios" / "desk.scenario.yaml")
+        << "scenario:\n  id: desk\n  world: worlds/w.world.yaml\n"
+           "  inputs:\n"
+           "    says: { one_of: [nothing, name, all] }\n"
+           "    arrival: { range: [0, 1200], step: 600 }\n"
+           "    here: { one_of: [true, false] }\n"
+           "    speed: { uniform: [0.8, 1.2] }\n"
+           "  constraints:\n"
+           "    - (implies (input says nothing) (>= (input arrival) 600))\n";
+    return robotik::loadExperiment(
+        write("robotik_generated.experiment.yaml",
+              "experiment:\n  id: generated\n  cases:\n"
+              "    - { id: desk, scenario: scenarios/desk.scenario.yaml, " +
+                  p_case + " }\n"));
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, GeneratesEveryCombinationTheConstraintsAllow)
+{
+    robotik::Experiment const experiment =
+        generatedExperiment("inputs: { speed: 1 }, generate: { strategy: all }")
+            .take();
+    // 3 x 3 x 2 = 18 combinations; says=nothing with arrival=0 is refused.
+    ASSERT_EQ(experiment.generations.size(), 1U);
+    robotik::Experiment::Generation const& made = experiment.generations[0];
+    EXPECT_EQ(made.combinations, 18U);
+    EXPECT_EQ(made.refused, 2U);
+    EXPECT_EQ(made.cases, 16U);
+    ASSERT_EQ(experiment.cases.size(), 16U);
+    robotik::ExperimentCase const& first = experiment.cases[0];
+    EXPECT_EQ(first.id, "desk[arrival=600,here=true,says=nothing]")
+        << "file order, the last input changing first; arrival=0 is refused";
+    EXPECT_EQ(first.family, "desk");
+    EXPECT_EQ(first.inputs.at("speed"), "1") << "the value of the case stays";
+    for (robotik::ExperimentCase const& item : experiment.cases)
+    {
+        EXPECT_FALSE(item.inputs.at("says") == "nothing" &&
+                     item.inputs.at("arrival") == "0")
+            << item.id;
+    }
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, PairwiseCoversEveryPairOfValues)
+{
+    robotik::Experiment const all =
+        generatedExperiment("inputs: { speed: 1 }, generate: { strategy: all }")
+            .take();
+    robotik::Experiment const pairs =
+        generatedExperiment(
+            "inputs: { speed: 1 }, generate: { strategy: pairwise }")
+            .take();
+    EXPECT_LT(pairs.cases.size(), all.cases.size());
+    // Every pair of values of two inputs that a valid run has is in a
+    // chosen run.
+    std::vector<std::string> const names = { "says", "arrival", "here" };
+    for (robotik::ExperimentCase const& item : all.cases)
+    {
+        for (std::string const& a : names)
+        {
+            for (std::string const& b : names)
+            {
+                bool const found = std::ranges::any_of(
+                    pairs.cases,
+                    [&](robotik::ExperimentCase const& p_chosen)
+                    {
+                        return p_chosen.inputs.at(a) == item.inputs.at(a) &&
+                               p_chosen.inputs.at(b) == item.inputs.at(b);
+                    });
+                EXPECT_TRUE(found) << a << "=" << item.inputs.at(a) << ", " << b
+                                   << "=" << item.inputs.at(b);
+            }
+        }
+    }
+    // The same file gives the same runs.
+    robotik::Experiment const again =
+        generatedExperiment(
+            "inputs: { speed: 1 }, generate: { strategy: pairwise }")
+            .take();
+    ASSERT_EQ(again.cases.size(), pairs.cases.size());
+    for (std::size_t i = 0U; i < pairs.cases.size(); ++i)
+    {
+        EXPECT_EQ(again.cases[i].id, pairs.cases[i].id);
+    }
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, RandomDrawsItsRunsFromItsSeed)
+{
+    robotik::Experiment const drawn =
+        generatedExperiment("generate: { strategy: random, count: 5, seed: 3 }")
+            .take();
+    ASSERT_EQ(drawn.cases.size(), 5U);
+    for (robotik::ExperimentCase const& item : drawn.cases)
+    {
+        double const speed = std::stod(item.inputs.at("speed"));
+        EXPECT_GE(speed, 0.8);
+        EXPECT_LE(speed, 1.2);
+    }
+    robotik::Experiment const same =
+        generatedExperiment("generate: { strategy: random, count: 5, seed: 3 }")
+            .take();
+    EXPECT_EQ(same.cases[0].id, drawn.cases[0].id);
+    robotik::Experiment const other =
+        generatedExperiment("generate: { strategy: random, count: 5, seed: 4 }")
+            .take();
+    EXPECT_NE(other.cases[0].id, drawn.cases[0].id);
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, AGenerationThatCannotBeMadeIsALoadError)
+{
+    auto error = [](std::string const& p_case)
+    {
+        robotik::Result<robotik::Experiment> const loaded =
+            generatedExperiment(p_case);
+        return loaded ? std::string() : loaded.error();
+    };
+    EXPECT_NE(
+        error("generate: { strategy: all }").find("give generate.samples"),
+        std::string::npos)
+        << "speed takes any number";
+    EXPECT_EQ(error("generate: { strategy: all, samples: 2 }"), "");
+    EXPECT_NE(
+        error("generate: { strategy: every }").find("all, pairwise or random"),
+        std::string::npos);
+    EXPECT_NE(error("generate: { strategy: random }").find("needs a count"),
+              std::string::npos);
+    EXPECT_NE(error("inputs: { says: all, arrival: 0, here: true, speed: 1 }, "
+                    "generate: { strategy: all }")
+                  .find("no input left to vary"),
+              std::string::npos);
+}
+
+// -----------------------------------------------------------------------------
+TEST(Experiment, AGeneratedRunIsKeptByItsFamily)
+{
+    robotik::Experiment experiment =
+        generatedExperiment(
+            "inputs: { speed: 1 }, generate: { strategy: pairwise }")
+            .take();
+    std::filesystem::path const regressions =
+        experiment.file.parent_path() / "robotik_generated.regressions.yaml";
+    experiment.regressions = regressions;
+    std::filesystem::remove(regressions);
+    robotik::RunReport report;
+    report.experiment = "generated";
+    robotik::RunRecord failed;
+    failed.case_id = experiment.cases[1].id;
+    failed.seed = 3U;
+    for (auto const& [name, value] : experiment.cases[1].inputs)
+    {
+        failed.inputs.emplace_back(name, value);
+    }
+    report.runs = { failed };
+    ASSERT_EQ(robotik::keepFailures(experiment, report).take(), 1U);
+    std::ifstream file(regressions);
+    std::string const text((std::istreambuf_iterator<char>(file)),
+                           std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("case: \"desk\""), std::string::npos) << text;
+
+    // Played again with the values of the run, whatever the generation
+    // gives now.
+    robotik::ExperimentRun run{ "desk",
+                                { { "says", "all" },
+                                  { "arrival", "1200" },
+                                  { "here", "false" },
+                                  { "speed", "0.9" } },
+                                3U };
+    robotik::ExperimentCase const replay =
+        robotik::caseOf(experiment, run).take();
+    EXPECT_EQ(replay.id, "desk[arrival=1200,here=false,says=all,speed=0.9]");
+    EXPECT_EQ(replay.inputs.at("speed"), "0.9");
+}
+
+// -----------------------------------------------------------------------------
 TEST(PackagePath, NamesStartAtThePackageRootAndStayInside)
 {
     std::filesystem::path const file =
@@ -142,6 +461,7 @@ TEST(PackagePath, NamesStartAtThePackageRootAndStayInside)
     EXPECT_FALSE(robotik::loadExperiment(escape));
 }
 
+// -----------------------------------------------------------------------------
 TEST(RunReport, JsonEscapesAndCountsRuns)
 {
     robotik::RunReport report;
@@ -162,18 +482,66 @@ TEST(RunReport, JsonEscapesAndCountsRuns)
     EXPECT_FALSE(robotik::passed(report));
 }
 
-/// A world with the 6-axis arm: its URDF gives the units of the joints.
+// -----------------------------------------------------------------------------
+TEST(RunReport, CoverageCountsEachAssertionInTheRunsThatHaveIt)
+{
+    using Verdict = robotik::Check::Verdict;
+    auto check = [](std::string p_text, Verdict p_verdict)
+    {
+        robotik::Check made;
+        made.text = std::move(p_text);
+        made.verdict = p_verdict;
+        return made;
+    };
+    robotik::RunReport report;
+    for (char const* const here : { "true", "false" })
+    {
+        robotik::RunRecord run;
+        run.scenario = "desk";
+        run.passed = true;
+        run.inputs = { { "here", here } };
+        bool const is_here = std::string(here) == "true";
+        // Two assertions with the same text, apart.
+        run.checks = { check("(said robot hello)",
+                             is_here ? Verdict::Passed
+                                     : Verdict::NotApplicable),
+                       check("(said robot hello)", Verdict::NotApplicable) };
+        report.runs.push_back(run);
+    }
+    robotik::RunRecord other;
+    other.scenario = "hall";
+    other.passed = true;
+    other.checks = { check("(event_done a)", Verdict::Passed) };
+    report.runs.push_back(other);
+    std::ostringstream text;
+    robotik::writeText(report, text);
+    EXPECT_NE(text.str().find("here:  true (1, 0)  false (1, 0)"),
+              std::string::npos)
+        << text.str();
+    EXPECT_NE(text.str().find(
+                  "not applicable in 1/2 runs of desk: (said robot hello)\n"
+                  "not applicable in 2/2 runs of desk: (said robot hello)\n"),
+              std::string::npos)
+        << text.str();
+    EXPECT_EQ(text.str().find("(event_done a)"), std::string::npos)
+        << "an assertion judged in every run is not listed";
+}
+
+// -----------------------------------------------------------------------------
+/// The world uses the six-axis arm. Its model file identifies the unit of each
+/// joint.
 static robotik::CellDesc armWorld()
 {
     robotik::CellDesc world;
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = assetFile("robotik.robots.robot_6axis");
+    arm.model = assetFile("robotik.robots.generic.arm6.robot_6axis");
     world.entities.push_back(arm);
     return world;
 }
 
+// -----------------------------------------------------------------------------
 TEST(Trajectory, ReadsCartesianAndJointPaths)
 {
     robotik::CellDesc const world = armWorld();
@@ -202,6 +570,7 @@ TEST(Trajectory, ReadsCartesianAndJointPaths)
         robotik::CellDesc{}));
 }
 
+// -----------------------------------------------------------------------------
 TEST(Trajectory, ASavedTrajectoryReadsBackTheSame)
 {
     using namespace robotik::literals;

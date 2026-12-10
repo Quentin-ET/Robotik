@@ -5,23 +5,22 @@
 // for users who cannot use the GPL, under a commercial license.
 // See LICENSING.md for details.
 
-// Pick and place as a reinforcement learning environment: N simulations step
-// in parallel behind one flat action / observation buffer, episodes restart
-// on their own with seeds derived from a master seed, and a run replays
-// identically whatever the number of threads.
+// Run several pick-and-place learning worlds together. Commands and
+// measurements use one shared array each. Episodes restart automatically with
+// seeds derived from one starting seed. The same seeds reproduce the same runs,
+// regardless of the number of threads.
 //
 // Two policies share the same pool: random (noise) and converged (scripted).
 // --train raises a mix from random toward converged, like the Simulator.
 
 #include "PickPlaceControl.hpp"
 
+#include "RobotIK/Common/Random.hpp"
 #include "RobotIK/Mission/Learning/EpisodeLog.hpp"
 #include "RobotIK/Mission/Learning/SimulationEnvironment.hpp"
-#include "RobotIK/Common/Random.hpp"
-#include "RobotIK/Package/Simulation.hpp"
 #include "RobotIK/Package/Scenario/Scenario.hpp"
+#include "RobotIK/Package/Simulation.hpp"
 
-#include <stdexcept>
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -30,6 +29,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -59,6 +59,7 @@ struct Report
     double wall = 0.0;
 };
 
+// -----------------------------------------------------------------------------
 static bool parse(int argc, char** argv, Options& p_options)
 {
     for (int i = 1; i < argc; ++i)
@@ -129,12 +130,13 @@ static bool parse(int argc, char** argv, Options& p_options)
     return p_options.envs > 0u;
 }
 
+// -----------------------------------------------------------------------------
 // The scenario world, the cube spread wider, the three parts of the task.
 static std::unique_ptr<robotik::SimulationEnvironment>
 makeEnvironment(Options const& p_options)
 {
-    robotik::Result<robotik::Scenario> loaded =
-        robotik::loadScenario(p_options.scenario, robotik::AssetResolver::standard());
+    robotik::Result<robotik::Scenario> loaded = robotik::loadScenario(
+        p_options.scenario, robotik::AssetResolver::standard());
     if (!loaded)
     {
         throw std::runtime_error(loaded.error());
@@ -159,6 +161,7 @@ makeEnvironment(Options const& p_options)
         timing);
 }
 
+// -----------------------------------------------------------------------------
 // Steps the pool until @p_options.episodes episodes are over.
 static Report run(Options const& p_options, std::size_t p_threads)
 {
@@ -222,6 +225,7 @@ static Report run(Options const& p_options, std::size_t p_threads)
     return report;
 }
 
+// -----------------------------------------------------------------------------
 // Bit for bit: a replay must not even differ in rounding.
 static bool same(std::vector<robotik::Episode> const& p_a,
                  std::vector<robotik::Episode> const& p_b)
@@ -245,6 +249,7 @@ static bool same(std::vector<robotik::Episode> const& p_a,
     return true;
 }
 
+// -----------------------------------------------------------------------------
 int main(int argc, char** argv)
 {
     Options options;
@@ -300,7 +305,7 @@ int main(int argc, char** argv)
             log.master_seed = options.seed;
             log.observation = sample->observationSpace();
             log.action = sample->actionSpace();
-            log.control_period = sample->timing().control_period.value();
+            log.control_period = sample->timing().control_period;
             log.max_steps = sample->timing().max_steps;
             std::ofstream file(options.log);
             robotik::writeEpisodeLog(log, file, report.episodes);

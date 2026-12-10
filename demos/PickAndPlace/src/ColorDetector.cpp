@@ -17,7 +17,8 @@
 
 // RGB [0,1] to HSV for hue-based segmentation.
 
-/// Hue, saturation and value of one pixel.
+/// Colour, colour strength and brightness of one pixel, called hue, saturation
+/// and value.
 struct Hsv
 {
     float hue;
@@ -25,7 +26,9 @@ struct Hsv
     float value;
 };
 
-/// Converts one RGB pixel to hue, saturation and value.
+// -----------------------------------------------------------------------------
+/// Convert a red-green-blue pixel to its colour, colour strength and
+/// brightness: hue, saturation and value.
 static Hsv hsv(float p_r, float p_g, float p_b)
 {
     float const high = std::max({ p_r, p_g, p_b });
@@ -52,6 +55,7 @@ static Hsv hsv(float p_r, float p_g, float p_b)
     return result;
 }
 
+// -----------------------------------------------------------------------------
 /// Shortest distance between two hues on the color wheel.
 static float hueDistance(float p_a, float p_b)
 {
@@ -59,16 +63,17 @@ static float hueDistance(float p_a, float p_b)
     return std::min(distance, 360.0F - distance);
 }
 
+// -----------------------------------------------------------------------------
 void ColorDetector::detect(robotik::CameraFrame const& p_frame,
                            robotik::Detections& p_detections)
 {
     robotik::Image const& image = p_frame.rgb;
-    if (image.format() != robotik::PixelFormat::RGB8 || image.empty())
+    if (image.getFormat() != robotik::PixelFormat::RGB8 || image.isEmpty())
     {
         return;
     }
-    std::uint32_t const width = image.width();
-    std::uint32_t const height = image.height();
+    std::uint32_t const width = image.getWidth();
+    std::uint32_t const height = image.getHeight();
     std::uint32_t const count = width * height;
     m_mask.resize(count);
 
@@ -76,20 +81,17 @@ void ColorDetector::detect(robotik::CameraFrame const& p_frame,
     {
         // Build a binary mask for pixels matching the registered object colour.
         Hsv const want = hsv(target.color[0], target.color[1], target.color[2]);
-        for (std::uint32_t y = 0; y < height; ++y)
-        {
-            std::uint8_t const* pixel = image.row<std::uint8_t>(y);
-            std::uint8_t* mask = m_mask.data() + y * width;
-            for (std::uint32_t x = 0; x < width; ++x, pixel += 3)
+        image.forEachPixel<robotik::Rgb8>(
+            [&](std::uint32_t p_x, std::uint32_t p_y, robotik::Rgb8 const& p_rgb)
             {
-                Hsv const have = hsv(
-                    pixel[0] / 255.0F, pixel[1] / 255.0F, pixel[2] / 255.0F);
-                mask[x] =
+                Hsv const have = hsv(p_rgb.red / 255.0F,
+                                     p_rgb.green / 255.0F,
+                                     p_rgb.blue / 255.0F);
+                m_mask[p_y * width + p_x] =
                     have.value >= COLOR_MIN_VALUE &&
                     have.saturation >= COLOR_MIN_SATURATION &&
                     hueDistance(have.hue, want.hue) <= COLOR_MAX_HUE_DISTANCE;
-            }
-        }
+            });
 
         // Largest connected component → bounding box + image-space centre.
         robotik::Detection best;

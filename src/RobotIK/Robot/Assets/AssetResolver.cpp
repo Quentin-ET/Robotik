@@ -17,7 +17,7 @@ namespace robotik
 {
 
 // ----------------------------------------------------------------------------
-std::vector<std::filesystem::path> AssetResolver::standardRoots()
+std::vector<std::filesystem::path> AssetResolver::getStandardRoots()
 {
     std::vector<std::filesystem::path> roots;
     if (char const* env = std::getenv("ROBOTIK_DATA"); env != nullptr)
@@ -50,7 +50,7 @@ std::vector<std::filesystem::path> AssetResolver::standardRoots()
 AssetResolver AssetResolver::standard()
 {
     AssetResolver resolver;
-    for (std::filesystem::path const& root : standardRoots())
+    for (std::filesystem::path const& root : getStandardRoots())
     {
         resolver.addRoot(root);
     }
@@ -116,14 +116,14 @@ void AssetResolver::addPack(std::filesystem::path const& p_root)
 AssetPack const* AssetResolver::find(std::string_view p_id) const
 {
     auto const found = std::ranges::find_if(
-        m_packs, [p_id](AssetPack const& p_pack) { return p_pack.id == p_id; });
+        m_packs, [p_id](AssetPack const& p_pack) noexcept { return p_pack.id == p_id; });
     return found == m_packs.end() ? nullptr : &*found;
 }
 
 // -----------------------------------------------------------------------------
-AssetPack const* AssetResolver::require(std::string_view p_id,
-                                        Version const& p_minimum,
-                                        std::string& p_why) const
+AssetPack const* AssetResolver::findCompatible(std::string_view p_id,
+                                               Version const& p_minimum,
+                                               std::string& p_why) const
 {
     AssetPack const* pack = find(p_id);
     if (pack == nullptr)
@@ -142,7 +142,8 @@ AssetPack const* AssetResolver::require(std::string_view p_id,
 }
 
 // -----------------------------------------------------------------------------
-Result<std::filesystem::path> AssetResolver::model(std::string_view p_id) const
+Result<AssetPack const*> AssetResolver::findOwner(std::string_view p_id,
+                                                  char const* p_what) const
 {
     AssetPack const* best = nullptr;
     for (AssetPack const& pack : m_packs)
@@ -159,18 +160,42 @@ Result<std::filesystem::path> AssetResolver::model(std::string_view p_id) const
     {
         // A pack that could not be read is often the cause: say it, since a
         // headless host shows no Assets panel.
-        std::string message = "No asset pack provides '" + std::string(p_id) + "'";
+        std::string message = "No asset pack provides " + std::string(p_what) +
+                              "'" + std::string(p_id) + "'";
         for (std::string const& error : m_errors)
         {
             message += "; " + error;
         }
         return failure(message);
     }
-    std::string const key(p_id.substr(best->id.size() + 1U));
-    std::filesystem::path file = robotik::model(*best, key);
+    return best;
+}
+
+// -----------------------------------------------------------------------------
+Result<std::filesystem::path>
+AssetResolver::resolveModel(std::string_view p_id) const
+{
+    ROBOTIK_TRY_LET(pack, findOwner(p_id, ""));
+    std::string const key(p_id.substr(pack->id.size() + 1U));
+    std::filesystem::path file = robotik::findModel(*pack, key);
     if (file.empty())
     {
-        return failure("Pack '" + best->id + "' has no model '" + key + "'");
+        return failure("Pack '" + pack->id + "' has no model '" + key + "'");
+    }
+    return file;
+}
+
+// -----------------------------------------------------------------------------
+Result<std::filesystem::path>
+AssetResolver::resolveRobot(std::string_view p_id) const
+{
+    ROBOTIK_TRY_LET(pack, findOwner(p_id, "the robot "));
+    std::string const key(p_id.substr(pack->id.size() + 1U));
+    std::filesystem::path file = robotik::findRobot(*pack, key);
+    if (file.empty())
+    {
+        return failure("Pack '" + pack->id + "' has no robot '" + key +
+                       "' (robots: of its pack.yaml)");
     }
     return file;
 }
@@ -190,7 +215,7 @@ AssetResolver::resolve(std::string const& p_reference,
     {
         return std::filesystem::path((p_base / p_reference).lexically_normal());
     }
-    return model(p_reference);
+    return resolveModel(p_reference);
 }
 
 } // namespace robotik

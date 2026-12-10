@@ -6,7 +6,7 @@
 
 > ⚠️ **Active project: the API is still evolving.** Scenarios, demos and tests are the best examples of the current API. No physical robot has been driven yet.
 
-> **🌐 Try the online version instantly:** 👉 [Click here to launch the RobotIK Simulator in your browser!](https://lecrapouille.github.io/Robotik/RobotIK-Simulator.html)
+> **🌐 Try the online version instantly:** 👉 [Click here to launch the RobotIK Simulator in your browser!](https://lecrapouille.github.io/Robotik/robotik-sim.html)
 
 New to robotics? Even if you do not want to work on robotic, [the introduction](doc/concepts/01-robotics-in-ten-minutes.md) explains you all robotic terms: joints, frames, kinematics, skills and behavior trees in ten minutes, with no code.
 
@@ -122,7 +122,7 @@ world:
   entities:
     - id: robot
       type: robot
-      model: robotik.robots.robot_6axis
+      model: robotik.robots.generic.arm6.robot_6axis
       sensors:
         wrist_camera: { type: camera, parent: link6, fov: 70, frequency: 15 }
     - id: red_cube
@@ -140,7 +140,7 @@ A **skill** is one thing the robot knows how to do: detect an object, approach i
 Status GraspSkill::tick(RobotContext& p_context, Seconds p_dt)
 {
     VacuumGripper* gripper = findGripper(p_context.robot, m_gripper);
-    gripper->suction(true);                                    // turn on the vacuum
+    gripper->setSuction(true);                                   // turn on the vacuum
     if (heldObject(p_context.robot, m_gripper) == m_object)
         return Status::SUCCESS;                                // the cube is held
     ...                                                        // RUNNING, or FAILURE after 0.5 s
@@ -202,9 +202,9 @@ scenario:
 
 ### 🖥 5.1. Graphical simulation
 
-Open the scenario in **RobotIK-Simulator** to watch the robot and inspect the mission as it runs. Use the run bar to play, pause or advance one step at a time.
+Open the scenario in **robotik-sim** to watch the robot and inspect the mission as it runs. Use the run bar to play, pause or advance one step at a time.
 
-![RobotIK-Simulator showing the 3D scene and panels for inspecting a robot mission.](doc/images/simulator.png)
+![robotik-sim showing the 3D scene and panels for inspecting a robot mission.](doc/images/simulator.png)
 
 - 🤖 **Robot** lets you inspect joints, sensors and the tool.
 - 🌳 **Mission** shows the behavior tree or plan, active skills, shared resources and assertions.
@@ -217,7 +217,7 @@ Select a skill or resource to see its state in the Inspector. The [Getting start
 Run it without a graphical window (headless), the way CI does:
 
 ```text
-$ ./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_faults.scenario.yaml --trace
+$ ./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_faults.scenario.yaml --trace
 
   0.99 s  Detect(red_cube)  FAILED (unavailable: wrist_camera)  (0 s)
   1.01 s  Detect(red_cube)  SUCCEEDED  (0.01 s)
@@ -236,7 +236,7 @@ $ ./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik
 pick_and_place_faults: 1/1 runs passed
 ```
 
-The tree retried `Detect` until the camera came back, then the robot went on from what it had seen when the camera died for good. The exit code is 0: **this is a test**. Open the same file in `./build/linux-gcc-debug/bin/RobotIK-Simulator` to watch the arm, the tree and the skills live.
+The tree retried `Detect` until the camera came back, then the robot went on from what it had seen when the camera died for good. The exit code is 0: **this is a test**. Open the same file in `./build/linux-gcc-debug/bin/robotik-sim` to watch the arm, the tree and the skills live.
 
 ### 🧪 6. The experiment: the same task, several ways
 
@@ -263,7 +263,7 @@ experiment:
 ```
 
 ```text
-$ ./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/experiments/pick_and_place.experiment.yaml
+$ ./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/experiments/pick_and_place.experiment.yaml
 [PASS] nominal                  seed=11     controller succeeded at 7.4 s ...  time=7.4  (collision_count robot)=0  (distance red_cube box)=0.0149
 [PASS] wide_layout              seed=12     controller succeeded at 7.54 s ...  time=7.54  (collision_count robot)=0  (distance red_cube box)=0.0149
 [PASS] rigid                    seed=13     controller succeeded at 7.4 s ... (physics rigid)  time=7.4  (collision_count robot)=0  (distance red_cube box)=0.0337539
@@ -325,13 +325,13 @@ git clone https://github.com/Lecrapouille/RobotIK --recurse-submodules
 cd RobotIK
 make
 
-./build/linux-gcc-debug/bin/RobotIK-Simulator          # Tutorials and Demos menus: every plugin and its scenarios
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place.scenario.yaml
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/Painter/experiments/painter.experiment.yaml --report painting.json
+./build/linux-gcc-debug/bin/robotik-sim          # Tutorials and Demos menus: every plugin and its scenarios
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place.scenario.yaml
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Painter/experiments/painter.experiment.yaml --report painting.json
 ./build/linux-gcc-debug/bin/RobotIK-PickAndPlaceRL --policy converged --envs 16 --threads 8 --episodes 32
 ```
 
-A web version, built with Emscripten by the CI: [RobotIK-Simulator.html](https://lecrapouille.github.io/Robotik/RobotIK-Simulator.html). The page runs the light plugins with MuJoCo, Pinocchio, Kairos and the 3D view (WebGL 2): HelloWorld, Painter, PickAndPlace, DualArm and FlyBrain (13-neuron circuit only, the FlyWire connectome is too large). LineFollower, MicroDuck and HumanoidWalk need OpenCV or ONNX Runtime and stay on the desktop. The same sources also build for [ExaequOS](https://www.exaequos.com).
+A web version, built with Emscripten by the CI: [robotik-sim.html](https://lecrapouille.github.io/Robotik/robotik-sim.html). The page runs the light plugins with MuJoCo, Pinocchio, Kairos and the 3D view (WebGL 2): HelloWorld, Painter, PickAndPlace, DualArm and FlyBrain (13-neuron circuit only, the FlyWire connectome is too large). LineFollower, MicroDuck and HumanoidWalk need OpenCV or ONNX Runtime and stay on the desktop. The same sources also build for [ExaequOS](https://www.exaequos.com).
 
 Unit tests: `make tests -j"$(nproc --all)"`. Then follow the **HelloWorld** tutorial in [Your first plugin](doc/tutorials/04-your-first-plugin.md).
 
@@ -344,9 +344,9 @@ Start with the [tutorials](doc/tutorials/README.md). If robotics is new to you, 
 | Folder | Kind | Pages |
 |--------|------|-------|
 | 🎓 [Tutorials](doc/tutorials/README.md) | learn by doing, in order | getting started, four programs, a cube in a box, your first plugin, move the arm, a skill and a behavior tree, your own plugin, a planned pick and place, see and grasp |
-| 🧭 [Guides](doc/guides/README.md) | the steps of one task | mount a tool, share 3D models, write a skill, write tree nodes, recover from a fault, reinforcement learning, write a good demo |
-| 💡 [Concepts](doc/concepts/README.md) | why it works this way | robotics in ten minutes, worlds and scenarios, tools and frames, skills and behavior trees, the PDDL planner, architecture, the teach pendant, waypoints and trajectories |
-| 📖 [Reference](doc/reference/README.md) | one fact at a time | world, scenario, story and experiment files, plugins, the planner, the API, the glossary |
+| 🧭 [Guides](doc/guides/README.md) | the steps of one task | mount a tool, share 3D models, write a skill, write tree nodes, recover from a fault, install the Pollen MicroDuck simulator, reinforcement learning, write a good demo |
+| 💡 [Concepts](doc/concepts/README.md) | why it works this way | robotics in ten minutes, worlds and scenarios, tools and frames, skills and behavior trees, the PDDL planner, architecture, the teach pendant, waypoints and trajectories, cells and factories |
+| 📖 [Reference](doc/reference/README.md) | one fact at a time | world, scenario, story, experiment and factory files, plugins, the planner, the API, the glossary |
 | 🎬 [Case studies](doc/case-studies/README.md) | one demo from end to end | HelloWorld, pick and place, painter, line follower, RL, fly brain, humanoid walk, dual arm, micro duck |
 
 The libraries RobotIK is built on have their own documentation, written the same way: [Compages](https://github.com/Lecrapouille/Compages#-documentation) and [BlackThorn](https://github.com/Lecrapouille/BlackThorn/blob/master/doc/README.md).

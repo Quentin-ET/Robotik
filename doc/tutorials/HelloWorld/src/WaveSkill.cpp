@@ -8,33 +8,37 @@
 #include "WaveSkill.hpp"
 
 #include "RobotIK/Robot/Robot.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
 #include "RobotIK/Mission/Mission.hpp"
 
+// -----------------------------------------------------------------------------
 void WaveSkill::reset()
 {
     m_waves = 0;
 }
 
+// -----------------------------------------------------------------------------
 robotik::Status WaveSkill::tick(robotik::RobotContext& p_context,
                                 robotik::Seconds /*p_dt*/)
 {
     robotik::JointSet& joints = p_context.robot.getJoints();
     robotik::Radians const target((m_waves % 2 == 0) ? 0.5 : -0.5);
     joints.moveTo(m_base, target);
-    if (joints.reached(m_base, robotik::Radians(0.02)))
+    if (joints.hasReached(m_base, robotik::Radians(0.02)))
     {
         ++m_waves;
     }
     return m_waves >= 4 ? robotik::Status::SUCCESS : robotik::Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void WaveSkill::cancel(robotik::RobotContext& p_context)
 {
     // Cancelled or preempted: stop where we are.
     p_context.robot.getJoints().hold();
 }
 
+// -----------------------------------------------------------------------------
 void SkillsLogic::setup(robotik::Mission& p_mission,
                         robotik::SceneView* /*p_view*/)
 {

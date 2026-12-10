@@ -15,7 +15,7 @@ namespace robotik
 // ----------------------------------------------------------------------------
 std::size_t countWaypoints(Trajectory const& p_trajectory)
 {
-    return std::visit([](auto const& p_path) { return p_path.waypoints.size(); },
+    return std::visit([](auto const& p_path) noexcept { return p_path.waypoints.size(); },
                       p_trajectory);
 }
 
@@ -35,20 +35,7 @@ std::vector<Pose> toPoses(CartesianTrajectory const& p_trajectory)
 JointPosture measurePosture(Robot const& p_robot)
 {
     JointSet const& joints = p_robot.getJoints();
-    std::vector<std::string> const& names = p_robot.getModel().joints;
-    JointPosture posture;
-    for (JointId id = 0; id < joints.size() && id < names.size(); ++id)
-    {
-        if (joints.isPrismatic(id))
-        {
-            posture.lengths[names[id]] = Length(joints.position(id));
-        }
-        else
-        {
-            posture.angles[names[id]] = Radians(joints.position(id));
-        }
-    }
-    return posture;
+    return postureOf(joints, joints.getPositions());
 }
 
 // ----------------------------------------------------------------------------
@@ -148,7 +135,6 @@ Result<JointTrajectory> toJoint(Robot const& p_robot,
         return failure("robot '" + p_robot.getId() + "' has no link '" +
                        link + "'");
     }
-    std::vector<std::string> const& names = p_robot.getModel().joints;
     JointSet const& joints = p_robot.getJoints();
     JointTrajectory result;
     JointPosture previous = measurePosture(p_robot);
@@ -168,18 +154,7 @@ Result<JointTrajectory> toJoint(Robot const& p_robot,
             return failure(nameOf(waypoint.label, i) + ": " + link +
                            " cannot reach this pose (IK did not converge)");
         }
-        JointPosture posture;
-        for (JointId id = 0; id < joints.size() && id < names.size(); ++id)
-        {
-            if (joints.isPrismatic(id))
-            {
-                posture.lengths[names[id]] = Length((*solution)[id]);
-            }
-            else
-            {
-                posture.angles[names[id]] = Radians((*solution)[id]);
-            }
-        }
+        JointPosture posture = postureOf(joints, *solution);
         previous = posture;
         result.waypoints.push_back(
             JointWaypoint{ waypoint.label, std::move(posture), waypoint.duration });

@@ -1,11 +1,9 @@
-# Three visitors in the hall of a reception robot. A woman comes to the
-# desk with her child, says why she is here, is registered and goes to the
-# meeting room; the child follows her. A man queues behind her, asks the
-# way, then goes back out. The story is the world around the robot
-# (doc/reference/story-file.md); the tree is the robot: it looks at the
-# person it attends to, greets who comes, and answers what it hears.
-# Headless, the robot sees the people from the truth (a mock of its
-# detectors, written in the run report).
+# Three visitors enter the reception hall. A woman arrives with her child,
+# explains her visit, registers and goes to the meeting room. The child
+# follows. A man waits behind them, asks for directions and leaves. The story
+# controls the visitors; see doc/reference/story-file.md. The robot tree
+# chooses whom to look at, greet and answer. Without a window, simulated
+# detectors provide the people positions. The report records this source.
 scenario:
   id: welcome
   description: Three visitors come in, queue at the desk, talk and leave.
@@ -14,22 +12,25 @@ scenario:
     behavior_tree: scenarios/reception.bt.yaml
   seed: 1
   perception: { blind: truth }
+  clock: { time_of_day: "09:55" }       # the meeting is at ten
+  hearing: { fidelity: meaning }        # the robot gets what the words tell
   timeout: 90
   stop_when: (and (event_done to_meeting) (event_done man_leaves))
 
   story:
-    imports: [ scenarios/hall.story.yaml ]   # places, ask_at_counter
-    variables:
-      registered: 0                  # visitors the robot registered
+    imports: [ scenarios/hall.story.yaml, scenarios/visitor.story.yaml ]
+    actors:
+      woman:
+        knows: { name: Alice Dupont, host: Ms Martin, time: "10:00" }
 
     events:
       - id: arrive
         actor: woman
         start: (> time 1)
         actions:
-          - call:
-              behavior: ask_at_counter
-              args: { id: hello, text: "Hello, I have a meeting with Ms Martin at ten." }
+          # She says her name, her host and the time: the words and what
+          # they tell (visitor.story.yaml); the robot hears both.
+          - call: introduce_all
 
       # She waits for the robot to register her.
       - id: check_in
@@ -37,8 +38,7 @@ scenario:
         after: arrive
         actions:
           - wait_until: { condition: (said robot registered), timeout: 20 }
-          - wait: 5.5                # the robot speaks for 5.6 s
-          - add: { registered: 1 }
+          - wait_until: { condition: (skill_succeeded CheckIn), timeout: 20 }
           - expression: { name: smile, weight: 0.8, duration: 2.0 }
           - say: { id: thanks, text: "Thank you!", to: robot }
 
@@ -71,7 +71,6 @@ scenario:
               behavior: ask_at_counter
               args: { id: question, text: "Where are the toilets, please?" }
           - wait_until: { condition: (said robot toilets), timeout: 20 }
-          - add: { registered: 1 }
           - wait: 1.5
 
       - id: man_leaves
@@ -83,11 +82,14 @@ scenario:
               - { weight: 1, actions: [ { run_to: door } ] }
           - hide: true
 
-  # What the robot says (one skill Say(id) per sentence).
+  # Local agenda. The declared name comes from what the visitor told; it
+  # is independent of the perceived track name.
   parameters:
+    reception:
+      appointments:
+        - { id: alice_martin_10, visitor: Alice Dupont, host: Ms Martin, time: "10:00", room: meeting room A }
     sentences:
       hello: "Hello, welcome!"
-      registered: "Thank you. Ms Martin knows you are here. Please go to the meeting room."
       toilets: "The toilets are behind you, on the left."
 
   assertions:
@@ -99,7 +101,8 @@ scenario:
     # The head follows the person it talks to (0.15 rad: 8.6 degrees).
     - { condition: (< reception.gaze_error 0.15), at: 5.0 }
     - { condition: (< reception.gaze_error 0.15), at: 13.0 }
-    - { condition: (= (story_var registered) 2), eventually: true }
+    - { condition: (= reception.registered 1) }
+    - { condition: (<= reception.registered 1), phase: always }
     - name: queue order
       sequence: [ (said woman hello), (event_started to_meeting), (said man question) ]
     # Nobody walks into the desk nor into the robot.

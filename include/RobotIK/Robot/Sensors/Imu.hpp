@@ -6,8 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file Imu.hpp
-/// An IMU (inertial measurement unit): it measures how its link moves (the
-/// acceleration felt, the turn rate) and how it is tilted.
+/// Describes a sensor that measures movement and tilt. This sensor is called an
+/// inertial measurement unit, or IMU.
 ///
 /// Drones, legged robots and phones use one to keep their balance. In
 /// simulation the true motion of the link is measured, then the noise model
@@ -21,8 +21,8 @@
 
 #include "RobotIK/Common/Random.hpp"
 #include "RobotIK/Hal/Measurements.hpp"
-#include "RobotIK/Robot/Sensors/Noise.hpp"
 #include "RobotIK/Robot/LinkRef.hpp"
+#include "RobotIK/Robot/Sensors/Noise.hpp"
 #include "RobotIK/Robot/Sensors/Sensor.hpp"
 
 #include "Compages/World/Entity.hpp"
@@ -49,27 +49,29 @@ struct ImuDesc
     /// Sensor frame in the parent link frame.
     Pose mount;
     /// Sampling rate in Hz.
-    double frequency = 100.0;
+    Frequency frequency{ 100.0 };
     /// Delay between a capture and its delivery.
     Seconds latency{ 0.0 };
     /// Specific force channels (SI: m/s^2).
-    NoiseModel accelerometer;
+    NoiseModel<LinearAcceleration> accelerometer;
     /// Angular velocity channels (SI: rad/s).
-    NoiseModel gyroscope;
+    NoiseModel<AngularVelocity> gyroscope;
 };
 
 // ****************************************************************************
-/// IMU measured from the motion of its frame in the world (base pose times
-/// link pose times mount), so it works with any backend that measures the
-/// base. The first sample after a reset reads the robot at rest.
+/// An IMU: the acceleration felt, the turn rate and the tilt of a link, for
+/// a robot that keeps its balance (a drone, legs).
 ///
-/// The velocity and the acceleration are finite differences of the last
-/// poses, like a real IMU integrated over its period.
+/// How: in simulation it reads the motion of its frame in the world (true
+/// base, then link, then mount), so it works with any backend that measures
+/// the base. The speed and the acceleration are differences of the last
+/// poses (finite differences), as a real IMU sums over its period. The first
+/// sample after a reset reads the robot at rest.
 ///
 /// @code
 /// auto& imu = runtime.addSensor<robotik::Imu>(
 ///     "imu", robotik::ImuDesc{ .parent = "base_link" });
-/// double const heading = imu.reading().orientation.yaw().value();
+/// double const heading = imu.getReading().orientation.yaw().value();
 /// @endcode
 // ****************************************************************************
 class Imu final: public Sensor
@@ -83,18 +85,19 @@ public:
     Imu(std::string p_name, ImuDesc p_config = {});
 
     // -------------------------------------------------------------------------
-    /// Marks the current reading invalid (the sensor resource failed).
+    /// Marks the current reading invalid: the resource of the sensor failed.
     // -------------------------------------------------------------------------
     void invalidate() override
     {
-        m_readings.current().valid = false;
+        m_readings.getCurrent().valid = false;
     }
 
     // -------------------------------------------------------------------------
-    /// Restarts the noise generator.
-    /// @param p_seed Same seed, same noise.
+    /// Restarts the noise generator (a new run): the same seed gives the
+    /// same noise.
+    /// @param p_seed Seed of the noise.
     // -------------------------------------------------------------------------
-    void seed(Seed p_seed)
+    void setSeed(Seed p_seed)
     {
         m_random = Random(p_seed);
     }
@@ -102,15 +105,16 @@ public:
     // -------------------------------------------------------------------------
     /// @return Last delivered reading. Check @c valid before use.
     // -------------------------------------------------------------------------
-    [[nodiscard]] ImuReading const& reading() const
+    [[nodiscard]] ImuReading const& getReading() const
     {
-        return m_readings.current();
+        return m_readings.getCurrent();
     }
 
     // -------------------------------------------------------------------------
-    /// @return The configuration given at construction.
+    /// @return The configuration given at construction (mount, rate,
+    ///   latency, noise).
     // -------------------------------------------------------------------------
-    [[nodiscard]] ImuDesc const& config() const
+    [[nodiscard]] ImuDesc const& getConfig() const
     {
         return m_config;
     }

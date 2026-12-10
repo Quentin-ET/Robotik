@@ -6,7 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file Scenario.hpp
-/// What happens in a world, and how to tell whether it went well.
+/// Describes a run in a world: what happens, when it stops, and what must be
+/// checked.
 ///
 /// The scenario names its world (@ref World.hpp), the events applied during
 /// the run (faults), when the run stops and what is checked
@@ -38,6 +39,8 @@
 ///     overrides: { red_cube: truth }       # per object
 ///   timeout: 30
 ///   stop_when: (inside red_cube box)       # optional
+///   inputs:                                # see ScenarioInput
+///     cube_x: { range: [0.3, 0.5], step: 0.1 }
 ///   parameters:                            # free, read by the scenario logic
 ///     approach_height: 0.10
 ///   assertions:
@@ -109,6 +112,55 @@ struct ScenarioSource
     ConfigNode world;
     /// Path of the world file.
     std::filesystem::path world_file;
+    /// Values chosen for the inputs of the scenario, by name, as text
+    /// (@c robotik-run @c --input, an experiment). An input not given here
+    /// takes its default.
+    std::map<std::string, std::string, std::less<>> inputs;
+};
+
+// ****************************************************************************
+/// One input of a scenario, as its file declares it: what may change from
+/// one run to the next, and its limits.
+///
+/// @code
+/// inputs:
+///   says_first: { one_of: [nothing, name, all] }      # default: the first
+///   arrival:    { range: [-1200, 2400], step: 600 }   # default: the min
+///   speed:      { uniform: [0.8, 1.2] }               # default: the middle
+///   noise:      { normal: { mean: 0, sigma: 0.01 } }  # default: the mean
+///   host_here:  { one_of: [true, false], default: false }
+/// @endcode
+///
+/// The value of a run replaces @c ${input.name} in the scenario and world
+/// files before they are read; the conditions read it with @c (input x).
+// ****************************************************************************
+struct ScenarioInput
+{
+    /// How the values are given.
+    enum class Kind : std::uint8_t
+    {
+        OneOf,   ///< A list of values (texts, numbers, booleans).
+        Range,   ///< From min to max, every step (any value when step is 0).
+        Uniform, ///< Any number from min to max.
+        Normal   ///< Any number, around a mean.
+    };
+
+    /// Name, read by @c ${input.name} and @c (input name).
+    std::string name;
+    /// How the values are given.
+    Kind kind = Kind::OneOf;
+    /// The values of a @ref Kind::OneOf, as written.
+    std::vector<std::string> choices;
+    /// Bounds of a @ref Kind::Range or @ref Kind::Uniform.
+    double min = 0.0;
+    double max = 0.0;
+    /// Step of a @ref Kind::Range; 0 for any value.
+    double step = 0.0;
+    /// Mean and standard deviation of a @ref Kind::Normal.
+    double mean = 0.0;
+    double sigma = 0.0;
+    /// The value when the run does not choose one.
+    std::string fallback;
 };
 
 // ****************************************************************************
@@ -116,12 +168,11 @@ struct ScenarioSource
 /// @ref MissionSpec (what the robots must do), plus how the run is judged
 /// (time limit, stop condition, assertions).
 ///
-/// It holds the two descriptions on purpose: what a C++ program builds by
-/// hand and what a file builds are the same data, so a test can load a
-/// scenario, change one field (the controller, a pose) and give both to a
-/// @ref RoboticCell. It is read once and not changed by the run. Free values
-/// of a scenario logic go in @c mission.parameters, which no reader checks;
-/// every other key of the file is checked when it loads.
+/// A scenario keeps the same descriptions used by a C++ program. A test can
+/// load them, change a controller or position, then build the run. The run does
+/// not change these descriptions. Project-specific settings go in @c
+/// mission.parameters; the project reads and checks them. The standard readers
+/// check all other keys during loading.
 ///
 /// @code
 /// auto const assets = robotik::AssetResolver::standard();
@@ -148,7 +199,59 @@ struct Scenario
     std::string stop_when;
     /// What is checked during and at the end of the run.
     std::vector<AssertionSpec> assertions;
+    /// What may change from one run to the next; the values of this run
+    /// are in @c mission.inputs.
+    std::vector<ScenarioInput> inputs;
+    /// Conditions on the inputs that every run must meet (checked at load).
+    std::vector<std::string> constraints;
 };
+
+// ----------------------------------------------------------------------------
+/// Reads the inputs a scenario declares, without reading the rest.
+///
+/// An experiment that generates its runs needs the inputs of a scenario
+/// and their limits before it builds any run.
+/// @param p_scenario The @c scenario: section of a scenario file.
+/// @return The inputs, in file order; fails on a declaration that does not
+///   fit, naming it.
+// ----------------------------------------------------------------------------
+[[nodiscard]] Result<std::vector<ScenarioInput>>
+readInputDeclarations(ConfigNode const& p_scenario);
+
+// ----------------------------------------------------------------------------
+/// The value of every input for a run: the given one, else the default.
+/// @param p_inputs The declared inputs.
+/// @param p_given Values chosen by the run, as text, by name.
+/// @return The values; fails on an unknown name or a value outside its
+///   input.
+// ----------------------------------------------------------------------------
+[[nodiscard]] Result<InputValues>
+chooseInputs(std::vector<ScenarioInput> const& p_inputs,
+             std::map<std::string, std::string, std::less<>> const& p_given);
+
+// ----------------------------------------------------------------------------
+/// Finds the first constraint of a scenario that the values of a run break.
+/// @param p_constraints Conditions on the inputs only.
+/// @param p_values The values of the run.
+/// @return The index of the first constraint broken, or the number of
+///   constraints when every one holds; fails on a constraint that does not
+///   compile.
+// ----------------------------------------------------------------------------
+[[nodiscard]] Result<std::size_t>
+brokenConstraint(std::vector<std::string> const& p_constraints,
+                 InputValues const& p_values);
+
+// ----------------------------------------------------------------------------
+/// Checks the constraints of a scenario on the values of a run.
+/// @param p_constraints Conditions on the inputs only, e.g.
+///   @c (implies (input a x) (> (input b) 0)).
+/// @param p_values The values of the run.
+/// @return Fails on a constraint that does not compile, or that the values
+///   break: the message gives the values.
+// ----------------------------------------------------------------------------
+[[nodiscard]] Result<void>
+checkConstraints(std::vector<std::string> const& p_constraints,
+                 InputValues const& p_values);
 
 // ----------------------------------------------------------------------------
 /// Reads the scenario file and the world file it names.

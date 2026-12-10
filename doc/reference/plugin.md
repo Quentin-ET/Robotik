@@ -90,7 +90,7 @@ The border between the host and the plugin is C, so that compilers and versions 
                       " homes=" + std::to_string(m_homes));
         if (ReachLogic const* reach = logic<ReachLogic>())
         {
-            p_canvas.text("reach error " + std::to_string(reach->error()) + " m");
+            p_canvas.text("reach error " + std::to_string(reach->error().value()) + " m");
         }
     }
 ```
@@ -99,7 +99,7 @@ The border between the host and the plugin is C, so that compilers and versions 
 
 `Canvas` offers `text`, `textColored`, `button`, `checkbox`, `radio`, `sliderInt` and `separator`. It is valid **only during the draw call**: never keep it.
 
-The menu entry **Hello world → Home** (and the key **H**) asks the simulation to run the built-in skill `Home`:
+The menu entry **Hello world → Home** (and the key **H**) asks the simulation to run the built-in skill `Home`. A scenario without this skill does nothing (`request` returns `NO_RUN`):
 
 ```cpp
     void home()
@@ -107,11 +107,7 @@ The menu entry **Hello world → Home** (and the key **H**) asks the simulation 
         ++m_homes;
         if (robotik::Simulation* simulation = m_host.simulation())
         {
-            robotik::SkillScheduler& skills = simulation->mission().skills();
-            if (robotik::SkillId const id = skills.find("Home"); id != robotik::NO_SKILL)
-            {
-                skills.request(id);
-            }
+            simulation->mission().skills().request("Home");
         }
     }
 ```
@@ -133,7 +129,7 @@ library:
 resources:
   directory: data                  # the asset pack of this plugin (optional)
   packs:                           # packs needed at run time
-    - { id: robotik.robots, version: "1.0" }
+    - { id: robotik.robots.generic.arm6, version: "1.0" }
     - { id: robotik.tools, version: "1.0" }
 
 dependencies:
@@ -161,9 +157,9 @@ experiments:
 
 | Key | Notes |
 |-----|-------|
-| `library.entrypoint` | A file name ending in `.so`, with no folder and no `..` |
+| `library.entrypoint` | A file name ending in `.so`, with no folder and no `..`. Without `library`, the package holds scenarios only: they run without a scenario logic, with the story, the behavior tree or the planner of the scenario, or with [another simulator](external-simulator.md) |
 | `resources.packs` | A missing pack, or one with an incompatible version: the scenario is refused with the reason. Version `"1.2"` accepts 1.2.0 and any newer 1.x, not 2.0 |
-| `host.clock: plugin` | The host does not call `Simulation::step`: `update(dt)` advances the simulation. Default for every scenario; an entry can change it with its own `clock:` (the RL scenario of PickAndPlace). It says who steps, not how fast: the host still chooses the pace (`Hal/Pacer.hpp`: real time times the speed in the simulator, as fast as possible or `--real-time` in RobotIK-Headless) and gives it as the `dt` of `update` |
+| `host.clock: plugin` | The host does not call `Simulation::step`: `update(dt)` advances the simulation. Default for every scenario; an entry can change it with its own `clock:` (the RL scenario of PickAndPlace). It says who steps, not how fast: the host still chooses the pace (`Hal/Pacer.hpp`: real time times the speed in the simulator, as fast as possible or `--real-time` in robotik-run) and gives it as the `dt` of `update` |
 | `entries[].menu` | Groups the scenario in a submenu of the package in the **Demos** (or **Tutorials**) menu (PickAndPlace: Behavior tree, PDDL planner, Reinforcement learning) |
 | `scenarios.entries` | Without `entries`, every runnable file of the folder is taken: `*.scenario.yaml`, `*.rl.yaml`, `*.experiment.yaml`, and an older YAML file without a role. Trees, domains and trajectories are skipped. The id is the name without the double extension |
 
@@ -220,13 +216,13 @@ Nothing depends on the current folder. Both hosts search, in this order:
 3. `plugins/` next to the executable;
 4. `../lib/robotik/plugins` from the executable: `build/linux-gcc-debug/lib/robotik/plugins` in the build tree, `lib/robotik/plugins` of the install prefix.
 
-A scenario given by its path brings its package with it: `RobotIK-Headless demos/Painter/scenarios/painter.scenario.yaml` works from the sources; the library is searched next to the manifest, then next to the executable.
+A scenario given by its path brings its package with it: `robotik-run demos/Painter/scenarios/painter.scenario.yaml` works from the sources; the library is searched next to the manifest, then next to the executable.
 
 ## ✅ Good rules for a plugin
 
 - **The plugin does not own the world.** The `Simulation` builds the entities from the world file and destroys them. Find them by id (`cell.entity("canvas")`, `cell.requirePose("canvas")`); never keep a pointer to a world object after `shutdown`.
 - **A reset rebuilds the state** without unloading the plugin: put all episode state back in `ScenarioLogic::reset`.
-- **Skills see beliefs, not truth.** In a skill, use `RobotContext` (`robot`, `world_model`). Ground truth (`RoboticCell::requirePose`) is for metrics and assertions.
+- **Skills see beliefs, not truth.** In a skill, use `RobotContext` (`robot`, `beliefs`). Ground truth (`RoboticCell::requirePose`) is for metrics and assertions.
 - **Publish metrics, do not judge.** The scenario file holds the verdict.
 - **Units are SI**: metres, radians, seconds. Use the typed handles (`Revolute`, `Prismatic`, `Seconds`, `Radians`) when you can.
 - **Headless first.** `view` is null and there is no camera image in headless: your scenario logic must still work (see `perception.blind`).

@@ -8,17 +8,16 @@
 // Line follower: localize on AprilTags, reach the line, follow it.
 // OpenCV and AprilRobotics stay in this demo, never in the library.
 //
-// This program runs without a window. To watch the run, open the simulator
-// (Demos -> Line follower): its Cameras panel shows what the robot sees,
-// with the detections, and the plugin panel the estimate against the truth.
-// Here, --save writes the map of the run in a PNG file.
+// This program runs without a window. Open Demos -> Line follower in the
+// simulator to watch it. The Cameras panel shows the robot images and detected
+// objects. The plugin panel compares the estimated and actual positions. Use
+// --save here to save the run map as a PNG image.
 
 #include "Floor.hpp"
 #include "LineFollowerLogic.hpp"
 
-#include "RobotIK/Package/StandaloneSimulation.hpp"
 #include "RobotIK/Autonomy/Skills/SkillNodes.hpp"
-
+#include "RobotIK/Package/StandaloneSimulation.hpp"
 
 #include <opencv2/imgproc.hpp>
 
@@ -47,6 +46,7 @@ struct Options
         "demos/LineFollower/scenarios/line_follower.scenario.yaml";
 };
 
+// -----------------------------------------------------------------------------
 static bool parse(int argc, char** argv, Options& p_options)
 {
     for (int i = 1; i < argc; ++i)
@@ -79,23 +79,29 @@ static bool parse(int argc, char** argv, Options& p_options)
     return true;
 }
 
+// -----------------------------------------------------------------------------
 static cv::Mat drawMap(FloorMap const& p_floor,
                        std::vector<Pose2> const& p_truth,
                        std::vector<Pose2> const& p_estimate)
 {
     robotik::Image const& image = p_floor.image();
     cv::Mat map;
-    cv::resize(cv::Mat(static_cast<int>(image.height()),
-                       static_cast<int>(image.width()),
+    cv::resize(cv::Mat(static_cast<int>(image.getHeight()),
+                       static_cast<int>(image.getWidth()),
                        CV_8UC3,
-                       const_cast<std::uint8_t*>(image.bytes().data())),
-               map, {}, MAP_VIEW_SCALE, MAP_VIEW_SCALE, cv::INTER_AREA);
+                       const_cast<std::uint8_t*>(image.getBytes().data())),
+               map,
+               {},
+               MAP_VIEW_SCALE,
+               MAP_VIEW_SCALE,
+               cv::INTER_AREA);
     auto draw = [&](std::vector<Pose2> const& p_path, cv::Scalar const& p_color)
     {
         std::vector<cv::Point> points;
         for (Pose2 const& pose : p_path)
         {
-            auto const [u, v] = p_floor.pixel(pose.x, pose.y);
+            auto const [u, v] = p_floor.pixel(robotik::Length(pose.x.value()),
+                                              robotik::Length(pose.y.value()));
             points.emplace_back(static_cast<int>(u * MAP_VIEW_SCALE),
                                 static_cast<int>(v * MAP_VIEW_SCALE));
         }
@@ -106,25 +112,33 @@ static cv::Mat drawMap(FloorMap const& p_floor,
         cv::polylines(map, points, false, p_color, 2);
         Pose2 const& last = p_path.back();
         cv::Point const tip(
-            points.back().x + static_cast<int>(20.0 * std::cos(last.yaw)),
-            points.back().y - static_cast<int>(20.0 * std::sin(last.yaw)));
+            points.back().x +
+                static_cast<int>(20.0 * std::cos(last.yaw.value())),
+            points.back().y -
+                static_cast<int>(20.0 * std::sin(last.yaw.value())));
         cv::arrowedLine(map, points.back(), tip, p_color, 2);
     };
-    draw(p_truth, cv::Scalar(0, 180, 0));      // RGB: green
-    draw(p_estimate, cv::Scalar(230, 0, 0));   // RGB: red
+    draw(p_truth, cv::Scalar(0, 180, 0));    // RGB: green
+    draw(p_estimate, cv::Scalar(230, 0, 0)); // RGB: red
     return map;
 }
 
+// -----------------------------------------------------------------------------
 /// Writes an RGB picture in a PNG file, or throws.
 static void savePng(std::filesystem::path const& p_path, cv::Mat const& p_rgb)
 {
-    if (stbi_write_png(p_path.string().c_str(), p_rgb.cols, p_rgb.rows, 3,
-                       p_rgb.data, static_cast<int>(p_rgb.step)) == 0)
+    if (stbi_write_png(p_path.string().c_str(),
+                       p_rgb.cols,
+                       p_rgb.rows,
+                       3,
+                       p_rgb.data,
+                       static_cast<int>(p_rgb.step)) == 0)
     {
         throw std::runtime_error("cannot write " + p_path.string());
     }
 }
 
+// -----------------------------------------------------------------------------
 int main(int argc, char** argv)
 {
     Options options;
@@ -186,14 +200,16 @@ int main(int argc, char** argv)
         bool const passed = simulation.passed();
         Pose2 const& truth = logic.drive()->truth();
         double const final_error =
-            std::hypot(logic.navigation().estimate.x - truth.x,
-                       logic.navigation().estimate.y - truth.y);
+            std::hypot(logic.navigation().estimate.x.value() - truth.x.value(),
+                       logic.navigation().estimate.y.value() - truth.y.value());
         std::cout << "tag fixes      " << logic.navigation().fixes << " ("
                   << logic.navigation().rejected << " rejected)  error mean "
                   << 1000.0 * logic.fixErrorMean() << " mm  max "
                   << 1000.0 * logic.fixErrorMax() << " mm\n"
                   << "laps           "
-                  << logic.followProgress() / logic.track().perimeter() << '\n'
+                  << logic.followProgress() /
+                         logic.track().getPerimeter().value()
+                  << '\n'
                   << "final estimate error " << 1000.0 * final_error << " mm\n"
                   << (passed ? "[PASS]" : "[FAIL]") << " seed=" << options.seed
                   << " time=" << simulation.time().value() << " s (wall "

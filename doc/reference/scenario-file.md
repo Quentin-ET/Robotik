@@ -41,11 +41,15 @@ scenario:
 | `trajectories` | Named paths, one file each ([Trajectories](#-trajectories)) |
 | `perception` | Where the beliefs come from: `fidelity`, `blind`, `overrides`, `noise`, `max_age` ([truth, description and belief](../concepts/02-worlds-scenarios-experiments.md#-truth-description-and-belief)) |
 | `faults` | Planned (`at`) or random (`rate` per second) faults. A fault makes a resource unavailable |
-| `physics` | Physics fidelity: `abstract` (default) or `rigid`, per entity (see below) |
+| `physics` | What simulates the world, `backend`: `mujoco` (default) or `external` ([Another simulator](#-another-simulator)); physics fidelity: `abstract` (default) or `rigid`, per entity (see below) |
 | `localization` | Where the base pose of the skills comes from: `truth` (default) or `plugin` ([Localization](#-localization)) |
+| `hearing` | What a microphone gives of a sentence: `text` (default) or `meaning` ([Hearing](#-hearing)) |
+| `clock` | The hour at the start of the run: `time_of_day`, and `offset` in seconds ([Time of day](#-time-of-day)) |
 | `timeout` | Maximum simulated time, in seconds |
 | `stop_when` | A condition that ends the run as soon as it is true |
 | `story` | What the actors of the world do: places, variables, events ([The story of a scenario](story-file.md)) |
+| `inputs` | What changes from one run to the next, with its limits ([Inputs](#-inputs)) |
+| `constraints` | Conditions that the values of the inputs must meet ([Inputs](#-inputs)) |
 | `assertions` | What is checked ([Assertions](#-assertions)) |
 
 **File names.** Every file named in a world, scenario or experiment file (`world`, `behavior_tree`, `trajectories`, `scenario`, a URDF path) is relative to the **package root**: the folder of `plugin.yaml`. It is the same in every file, whatever the folder of the file:
@@ -62,6 +66,71 @@ scenario:
 ```
 
 A name may not leave the package. `..` and symbolic links are allowed, but the real file (its canonical path) must be inside the package folder; an absolute path is refused. Otherwise the load fails with the reason. So a package is a closed folder: you can copy or install it as a whole. A model of an asset pack is named by its id (`robotik.tools.vacuum`), not by a path.
+
+## 🎛 Inputs
+
+One scenario often has variants: the visitor arrives early or late, the host is here or not, the cube is 10 cm to the left. An **input** names what changes from one run to the next, with its limits. The run chooses its value; without a choice, the input takes its default.
+
+```yaml
+scenario:
+  id: check_in
+  world: worlds/hall.world.yaml
+  timeout: "${input.limit}"
+  inputs:
+    says_first: { one_of: [nothing, name, all] }       # default: the first
+    arrival:    { range: [-1200, 2400], step: 600 }    # default: the min
+    host_here:  { one_of: [true, false], default: true }
+    speed:      { uniform: [0.8, 1.2] }                # default: the middle
+    noise:      { normal: { mean: 0, sigma: 0.01 } }   # default: the mean
+    limit:      { range: [10, 120], default: 60 }
+  constraints:
+    - (implies (input says_first nothing) (>= (input arrival) 0))
+  assertions:
+    - (implies (input host_here false) (said robot host_absent))
+```
+
+| Key of an input | Values | Default |
+|-----------------|--------|---------|
+| `one_of` | A list of texts, numbers or booleans | the first |
+| `range` + `step` | Numbers from min to max; with `step`, only min, min + step... | the min |
+| `uniform` | Any number from min to max | the middle |
+| `normal` | `{ mean, sigma }`: any number | the mean |
+| `default` | Replaces the default. It must be a value of the input | |
+
+The name of an input has letters, digits, `_` and `-`.
+
+Two places read the value of a run:
+
+- `${input.x}` in any text of the scenario file and of its world file. RobotIK replaces it before it reads the files, as an [override](experiment-file.md) does. Put quotes around a value that is only `${input.x}` in YAML. The imported story files (`x.story.yaml`) do not read inputs: give the value to a behavior as an argument (`args: { at: "${input.place}" }`).
+- `(input x)` in a condition is the number of `x` (`true` is 1, `false` is 0). `(input x value)` is 1 when `x` is `value`, else 0. An unknown input, a value that `one_of` does not list, and `(input x)` on a text are load errors.
+
+`constraints` are conditions on the inputs only. A run whose values break one is refused at load with exit code 1, and the message gives the values.
+
+The run chooses the values with `robotik-run --input name=value` (repeat it for each input). The run report writes the value of every input, so the run can be played again:
+
+```text
+[PASS] default                  seed=1      limit=20 mode=slow controller succeeded at 6 s  time=6
+```
+
+```text
+wave.scenario.yaml: input 'limit' = '0': outside [1, 60]
+```
+
+## 🌐 Another simulator
+
+With `backend: external`, another simulator (Gazebo, a game engine) owns the physics and the time, and RobotIK plays the scenario on what it sends: the time, the base and the joints of each robot, the poses of the props. Nothing is simulated in RobotIK: no ray, no contact, no weld. The story, the assertions and the beliefs work as with MuJoCo.
+
+```yaml
+scenario:
+  physics:
+    backend: external
+    metrics: [ visitor_registered ]               # measured by the other simulator
+    queries: [ skill_succeeded, skill_started ]   # answered by the other simulator
+```
+
+A joint that the other simulator does not send keeps its position; the speed of a joint is its change over a step. The robot clock is the time of the other simulator.
+
+When the other simulator runs the robot software, it knows what RobotIK cannot measure. `metrics` names the numbers it sends, which the conditions read by their names; `queries` names the queries it answers, such as `(skill_succeeded CheckIn)` when the skills run there: they replace the queries of RobotIK of the same name. Each is 0 until the other simulator sends it. A typo in the arguments of such a query is not found at load: the query stays at 0.
 
 ## 🔬 Physics fidelity
 
@@ -120,6 +189,34 @@ localization: truth    # truth (default) | plugin
 
 A robot bolted to a table has the same base in both levels. The report gives the level (`localization` in `--report`; the console says it when it is not `truth`).
 
+## 👂 Hearing
+
+A `microphone` gives the robot the words of the sentences said near it ([Perceiving people](../concepts/09-perceiving-people.md#-hear-a-perfect-transcript-first)). A sentence of the story can also carry its meaning: the slots it tells and asks ([What a sentence means](story-file.md#-what-a-sentence-means)). A real robot must find the meaning in the words itself, with a parser or a language model.
+
+```yaml
+hearing: { fidelity: meaning }    # text (default) | meaning
+```
+
+| Level | The microphone gives | Use it to |
+|-------|----------------------|-----------|
+| `text` | the words and the id of the sentence | test the understanding of the robot |
+| `meaning` | the words, and the slots the sentence tells and asks (`Microphone::Heard::tells`, `asks`): a mock of the understanding | test the dialogue without a model of the language |
+
+The report gives the level: `hearing` in `--report`, and `microphones: perfect transcript and meaning` in the perception of the console. The queries `(told who slot)` and `(asked who slot)` read the story, not the microphone: they work at both levels.
+
+## 🕰 Time of day
+
+A reception robot compares the hour with the time of a meeting. The clock of a run gives the hour, as the time since midnight: `RobotContext::time_of_day` for a skill, the metric `time_of_day` for a condition. A simulated run starts at midnight, or at the hour that `clock:` gives:
+
+```yaml
+clock: { time_of_day: "09:40" }                          # HH:MM or HH:MM:SS
+clock: { time_of_day: "10:00", offset: "${input.arrival}" }   # 10:00 plus an input, in seconds
+```
+
+`offset` moves the hour by an [input](#-inputs): a family of runs then starts at several hours without one file each. The hour goes back to 00:00 at midnight. A skill compares the hour with an hour of a file through `parseTimeOfDay("10:00")` (`Hal/Clock.hpp`), never with `std::chrono`. On a real robot, a `SteadyClock` gives the hour of the computer, and `clock:` changes nothing.
+
+Conditions have no arithmetic: write the hour in seconds, `(> time_of_day 36900)` for "after 10:15".
+
 ## 🏁 When does a run end?
 
 A run ends when:
@@ -159,6 +256,7 @@ assertions:
 | `within: t` | Must become true before time `t` |
 | `eventually: true` | Must become true before the end |
 | `sequence: [...]` | The conditions must become true in this order |
+| `response: { trigger, then, within }` | Each time `trigger` becomes true, `then` must hold within `within` seconds ([Answers in time](#-answers-in-time)) |
 
 Two keys change how a step is judged:
 
@@ -166,6 +264,42 @@ Two keys change how a step is judged:
 |-----|--------|
 | `for: t` | With `phase: always`: the condition may stay false up to `t` seconds in a row. A longer run of false steps fails, dated at its start |
 | `unknown: skip` | A step where the condition has no answer is not judged (default `fail`). A condition that never has an answer still fails at the end |
+
+### 🔀 Assertions that depend on the run
+
+A scenario with [inputs](#-inputs) has runs where an assertion has nothing to say. "The robot says that the host is absent" is a requirement only when the host is absent. `when:` gives the condition under which the assertion applies:
+
+```yaml
+- { condition: (said robot host_absent), eventually: true, when: (input host_here false) }
+```
+
+`when:` is judged at the end of the run. When it is false, the verdict is `N/A` (not applicable), whatever the assertion measured during the run. A run with `N/A` verdicts passes, and the report writes them apart: "the vanish never happened" is not "the robot handled the vanish". A `when:` without an answer at the end fails the assertion. `when:` and `stop: true` do not go together, because the guard is known only at the end.
+
+`when:` can read the story too: `when: (event_started vanish)` judges the reaction to a perturbation only in the runs where the perturbation was played.
+
+### ⏳ Answers in time
+
+`response:` checks a reaction each time its cause happens, wherever it happens in the run:
+
+```yaml
+- response: { trigger: (said woman hello), then: (said robot welcome), within: 3 }
+```
+
+Each time `trigger` becomes true (a rising edge), a deadline of `within` seconds starts. `then` must hold at a step before the deadline. A `then` that holds answers every trigger that waits. The first late answer fails the assertion, with the time of its trigger. A trigger that still waits when the run ends fails too, unless the response says `open_at_end: skip`. A condition without an answer counts as false here: no trigger, no answer.
+
+A query of the past, such as `(said robot welcome)`, stays true once it is true: it answers the later triggers at once. To check each answer, compare counts, or write one assertion per case with `for_each`.
+
+### 🔁 One assertion for several values
+
+`for_each` writes one assertion per value: `${name}` is replaced in every text of the entry. With several names, there is one assertion per combination.
+
+```yaml
+- for_each: { slot: [name, host, time] }
+  condition: (said woman ${slot})
+  eventually: true
+```
+
+This gives three assertions, `(said woman name)`, `(said woman host)` and `(said woman time)`. The report shows each one. The `evaluation.assertions` of an [experiment](experiment-file.md) and the assertions of a factory read `for_each` too.
 
 ### 🧠 Check what the robot believes
 
@@ -200,13 +334,16 @@ A condition uses the notation of PDDL: the operator comes first, inside parenthe
 | `(and c1 c2 ...)` | every condition holds |
 | `(or c1 c2 ...)` | one condition holds |
 | `(not c)` | `c` does not hold |
+| `(implies a b)` | `b` holds, or `a` does not hold. When `a` does not hold, the report says `premise false` |
 
 A value is a number, a metric, or a query on the world:
 
 | Value | Measures |
 |-------|----------|
 | `time` | Simulated time (s) |
+| `time_of_day` | The hour of the clock, as the seconds since midnight: 36000 at 10:00 ([Time of day](#-time-of-day)) |
 | `controller.success` | 1 if the controller succeeded |
+| `(input x)`, `(input x value)` | The value of an input of the scenario ([Inputs](#-inputs)) |
 | plugin metrics | Any name published by the plugin: `hello.ticks`, `laps`, `cross_track.max`… |
 | `(pose_error e)` | How far `e` moved since the start of the episode (m) |
 | `(orientation_error e)` | How much `e` turned since the start (rad) |

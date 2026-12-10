@@ -9,10 +9,10 @@
 
 #include "ArmSkills.hpp"
 
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
 #include "RobotIK/Robot/Actuators.hpp"
 #include "RobotIK/Robot/Robot.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
 #include "RobotIK/Robot/Sensors/ForceTorqueSensor.hpp"
 
 #include <algorithm>
@@ -47,6 +47,7 @@ static constexpr double ADMITTANCE = 0.002;
 /// there (m).
 static constexpr double DEEPEST = 0.02;
 
+// -----------------------------------------------------------------------------
 /// Puts the tool of the robot of @p_context at @p_target (base
 /// frame): one inverse kinematics from the current joints, then each joint
 /// of the arm servoed to its solution. A tool joint (the spindle of a
@@ -61,11 +62,11 @@ static bool servo(robotik::RobotContext& p_context,
         return false;
     }
     robotik::JointGroup const* arm =
-        robot.getActuators().first<robotik::JointGroup>();
+        robot.getActuators().findFirst<robotik::JointGroup>();
     robotik::JointSet& joints = robot.getJoints();
-    for (robotik::JointId id = 0; id < joints.size(); ++id)
+    for (robotik::JointId id = 0; id < joints.countJoints(); ++id)
     {
-        if (arm == nullptr || arm->contains(id))
+        if (arm == nullptr || arm->hasJoint(id))
         {
             joints.moveTo(id, (*solution)[id]);
         }
@@ -73,6 +74,7 @@ static bool servo(robotik::RobotContext& p_context,
     return true;
 }
 
+// -----------------------------------------------------------------------------
 /// Minimum-jerk profile: 0 at 0, 1 at 1, no speed nor acceleration
 /// at both ends.
 static double minimumJerk(double p_s)
@@ -88,11 +90,13 @@ PathSkill::PathSkill(robotik::Vector3 const& p_offset,
 {
 }
 
+// -----------------------------------------------------------------------------
 PathSkill::PathSkill(std::string p_object, robotik::Seconds p_duration)
     : m_object(std::move(p_object)), m_duration(p_duration)
 {
 }
 
+// -----------------------------------------------------------------------------
 PathSkill::PathSkill(std::string p_object,
                      robotik::Length p_below,
                      robotik::Seconds p_duration)
@@ -102,6 +106,7 @@ PathSkill::PathSkill(std::string p_object,
 {
 }
 
+// -----------------------------------------------------------------------------
 Status PathSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
 {
     robotik::Robot& robot = p_context.robot;
@@ -112,18 +117,18 @@ Status PathSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
         if (!m_object.empty())
         {
             robotik::WorldObject const* object =
-                p_context.world_model.find(m_object);
+                p_context.beliefs.find(m_object);
             if (object == nullptr)
             {
                 return fail("unknown_object",
                             m_object + " is not in the beliefs");
             }
-            robotik::Vector3 const above = inBase(p_context, object->position);
+            robotik::Vector3 const above = robotik::toBase(p_context, object->position);
             m_to = robotik::Vector3(above.x, above.y, m_from.position.z);
             if (m_below)
             {
                 double const bottom = object->position.z - 0.5 * object->size.z;
-                m_to.z = inBase(p_context,
+                m_to.z = robotik::toBase(p_context,
                                 robotik::Vector3(0.0, 0.0, bottom - *m_below))
                              .z;
             }
@@ -141,11 +146,13 @@ Status PathSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
         return fail("no_ik_solution", "no joint solution on the way");
     }
     double const left =
-        (robot.requireFramePose(robot.getTool()).position - m_to).norm();
+        robotik::distance(robot.requireFramePose(robot.getTool()).position, m_to)
+            .value();
     return s >= 1.0 && left < PATH_TOLERANCE ? Status::SUCCESS
                                              : Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void PathSkill::cancel(robotik::RobotContext& p_context)
 {
     p_context.robot.getJoints().hold();
@@ -165,6 +172,7 @@ TraceSkill::TraceSkill(std::string p_tray,
 {
 }
 
+// -----------------------------------------------------------------------------
 robotik::Vector3 TraceSkill::along(double p_travel) const
 {
     double left = p_travel;
@@ -181,6 +189,7 @@ robotik::Vector3 TraceSkill::along(double p_travel) const
     return m_offsets.back();
 }
 
+// -----------------------------------------------------------------------------
 Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
 {
     // The arm that carries the tray, found by what its cup holds.
@@ -196,8 +205,8 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
     }
     robotik::Pose const carrier = holder->requireWorldPose(holder->getTool());
     auto const* sensor =
-        p_context.robot.getSensors().first<robotik::ForceTorqueSensor>();
-    if (sensor == nullptr || !sensor->reading().valid)
+        p_context.robot.getSensors().findFirst<robotik::ForceTorqueSensor>();
+    if (sensor == nullptr || !sensor->getReading().valid)
     {
         return sensor == nullptr
                    ? fail("no_force_sensor", "no force sensor on the robot")
@@ -205,7 +214,7 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
     }
     if (m_offsets.empty())
     {
-        robotik::WorldObject const* tray = p_context.world_model.find(m_tray);
+        robotik::WorldObject const* tray = p_context.beliefs.find(m_tray);
         if (tray == nullptr || m_path.empty())
         {
             return tray == nullptr ? fail("unknown_object",
@@ -222,7 +231,8 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
 
     // Force of the contact along the tool, pushing it back (N): the tool
     // points down, the tray pushes it up.
-    double const felt = (sensor->reading().wrench.force - m_tare).z;
+    double const felt =
+        (sensor->getReading().wrench.force - m_tare).z.value();
 
     // Where the tool goes now: over the path, or on it and pressing.
     double const dt = p_dt.value();
@@ -235,10 +245,10 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
         {
             robotik::Vector3 const above = carrier * m_offsets.front() +
                                            robotik::Vector3(0.0, 0.0, m_height);
-            if ((tool - above).norm() < APPROACH_TOLERANCE)
+            if (robotik::distance(tool, above).value() < APPROACH_TOLERANCE)
             {
                 // Nothing touches yet: what the sensor reads is the tool.
-                m_tare = sensor->reading().wrench.force;
+                m_tare = sensor->getReading().wrench.force;
                 m_phase = Phase::Descend;
             }
             break;
@@ -283,11 +293,12 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
     }
     robotik::Vector3 goal =
         carrier * along(m_travel) + robotik::Vector3(0.0, 0.0, m_height);
-    if (m_phase == Phase::Approach && (goal - tool).norm() > APPROACH_STEP)
+    if (m_phase == Phase::Approach &&
+        robotik::distance(goal, tool).value() > APPROACH_STEP)
     {
         goal = tool + (APPROACH_STEP / (goal - tool).norm()) * (goal - tool);
     }
-    robotik::Vector3 const at = inBase(p_context, goal);
+    robotik::Vector3 const at = robotik::toBase(p_context, goal);
     if (!servo(p_context, { at, pointingDown(at) }))
     {
         return fail("no_ik_solution", "no joint solution on the path");
@@ -308,6 +319,7 @@ Status TraceSkill::tick(robotik::RobotContext& p_context, robotik::Seconds p_dt)
     return Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void TraceSkill::cancel(robotik::RobotContext& p_context)
 {
     p_context.robot.getJoints().hold();

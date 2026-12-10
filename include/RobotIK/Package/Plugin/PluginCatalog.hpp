@@ -6,11 +6,12 @@
 // See LICENSING.md for details.
 
 /// @file PluginCatalog.hpp
-/// Discovers plugin packages without loading their libraries.
+/// Finds plugin folders and reads their descriptions without starting their
+/// code.
 ///
-/// A package is a directory with @c plugin.yaml, the shared library, its
-/// scenario files and optionally a @c data/ asset pack. The catalog reads the
-/// manifest only; the library is opened later, for the chosen scenario.
+/// A plugin folder contains @c plugin.yaml, its library and scenario files, and
+/// optionally a @c data/ folder of models. The catalog reads only plugin.yaml.
+/// It opens the library later, when a scenario is selected.
 ///
 /// @code
 /// plugin:
@@ -25,7 +26,7 @@
 /// resources:                  # runtime dependencies
 ///   directory: data           # this package's own asset pack
 ///   packs:
-///     - { id: robotik.robots, version: "1.0" }
+///     - { id: robotik.robots.generic.arm6, version: "1.0" }
 /// dependencies:
 ///   plugins: [ robotik.other ]  # must be in the catalog to run
 ///   system: [ { name: opencv4, license: Apache-2.0 } ]
@@ -48,10 +49,10 @@
 ///   directory: experiments
 /// @endcode
 ///
-/// The manifest describes the package; it does not build it. Its
-/// @c dependencies (see @ref robotik::ThirdParty) are read by the Makefile of
-///     the
-/// plugin too (demos/dependencies.awk): it clones and builds them.
+/// The package description lists what is needed to build and use it. The plugin
+/// Makefile also reads @c dependencies through demos/dependencies.awk and
+/// downloads and builds the listed source libraries. See @ref
+/// robotik::ThirdParty.
 ///
 /// @par Contract
 /// - Promises: reading the catalog never loads a library; a wrong manifest is
@@ -194,7 +195,8 @@ struct PluginPackage
     bool has_background = false;
     /// Color behind the scene (red, green, blue in [0, 1]).
     float background[3] = { 0.0F, 0.0F, 0.0F };
-    /// Absolute path of the shared library.
+    /// Absolute path of the shared library; empty for a package of
+    /// scenarios only, whose scenarios run without a scenario logic.
     std::filesystem::path library;
     /// Scenario files.
     std::vector<PluginScenario> scenarios;
@@ -223,7 +225,7 @@ struct PluginMatch
 // ****************************************************************************
 /// In-memory list of plugin packages.
 ///
-/// A broken manifest does not stop the scan: its message goes to
+/// Keep scanning after a package description error. Add the error message to
 /// @ref errors.
 ///
 /// @code
@@ -270,7 +272,7 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return The manifest errors met while scanning.
+    /// @return Package description errors found during the search.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::vector<std::string> const& errors() const
     {

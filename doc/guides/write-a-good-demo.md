@@ -20,12 +20,12 @@ And it is:
 - **observable**: in the simulator, or with `--trace` and reports;
 - **testable**: explicit success criteria.
 
-When a demo is stable, it runs both ways — `RobotIK-Simulator x.scenario.yaml` and `RobotIK-Headless x.scenario.yaml` — and it becomes a regression test.
+When a demo is stable, it runs both ways — `robotik-sim x.scenario.yaml` and `robotik-run x.scenario.yaml` — and it becomes a regression test.
 
 ## 💡 Ideas for new demos
 
 - **A real SO-101 arm**: the same scenario, only the backend changes.
-- **RGB-D perception**: camera → depth → Open3D / OpenCV → WorldModel → pick.
+- **RGB-D perception**: camera → depth → Open3D / OpenCV → Beliefs → pick.
 - **Planning**: goal → PDDL / GOAP → behavior tree → skills.
-- **Reasoning**: WorldModel → Prolog facts and rules → decision.
+- **Reasoning**: Beliefs → Prolog facts and rules → decision.
 - **Strategy comparison**: the same scenario solved by a BT, a planner and a policy, compared on time, collisions, failures and robustness to faults.

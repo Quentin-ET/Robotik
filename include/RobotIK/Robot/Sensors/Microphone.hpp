@@ -6,15 +6,17 @@
 // See LICENSING.md for details.
 
 /// @file Microphone.hpp
-/// What the robot hears: the sentences said near it, as text.
+/// Gives the robot the words spoken near it, as text.
 ///
-/// Today the microphone gives a perfect transcript: the words of the story,
-/// said by an actor within its range, with the id of the sentence. It is a
-/// mock of a speech recognizer (whisper.cpp later), written in the run
-/// report, so that a tree can react to "(heard person_2 hello)" before the
-/// robot has a real ear. The speaker is named as the robot knows it: the
-/// person of its beliefs nearest to the voice (within 1 m), else
-/// @c unknown; never the true id of the actor.
+/// The current microphone uses the exact words of story actors within hearing
+/// range, together with each sentence id. This replaces a real speech
+/// recognizer for repeatable tests. The report identifies this simulated
+/// source. A tree can already use conditions such as "(heard person_2 hello)".
+/// The speaker name comes from the nearest estimated person within one metre of
+/// the voice. If none is close enough, use @c unknown. Do not expose the actual
+/// actor id. With @c hearing: meaning in the scenario, a sentence also
+/// gives the slots it tells and asks (@ref Heard::tells): a mock of the
+/// understanding, written in the report too.
 ///
 /// @par Contract
 /// - Promises: each sentence heard once, in the order said; never the
@@ -24,8 +26,11 @@
 /// - Limits: no noise, no missed word, no overlap of voices.
 #pragma once
 
+#include "RobotIK/Common/Math.hpp"
 #include "RobotIK/Robot/Sensors/Sensor.hpp"
 
+#include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <utility>
@@ -39,8 +44,8 @@ namespace robotik
 // ****************************************************************************
 struct MicrophoneDesc
 {
-    /// A sentence said farther from the robot is not heard (m).
-    double range = 5.0;
+    /// A sentence said farther from the robot is not heard.
+    Length range{ 5.0 };
 };
 
 // ****************************************************************************
@@ -53,7 +58,7 @@ struct MicrophoneDesc
 /// with @ref getHeard.
 ///
 /// @code
-/// auto const* ear = robot.getSensors().first<robotik::Microphone>();
+/// auto const* ear = robot.getSensors().findFirst<robotik::Microphone>();
 /// for (robotik::Microphone::Heard const& sentence : ear->getHeard())
 ///     if (sentence.id == "question")
 ///         answer(sentence.speaker);
@@ -79,17 +84,25 @@ public:
         std::string text;
         /// Whom it was said to, or empty.
         std::string to;
+        /// What the sentence tells, a value per slot; empty when the
+        /// hearing is @c text (the robot must understand the words).
+        std::map<std::string, std::string, std::less<>> tells;
+        /// The slots it asks for; empty when the hearing is @c text.
+        std::vector<std::string> asks;
     };
 
+    // -------------------------------------------------------------------------
     /// @param p_name Sensor name, also its resource name.
     /// @param p_config How far it hears.
+    // -------------------------------------------------------------------------
     Microphone(std::string p_name, MicrophoneDesc p_config)
-        : Sensor(std::move(p_name), 0.0), m_config(p_config)
+        : Sensor(std::move(p_name), Frequency(0.0)), m_config(p_config)
     {
     }
 
     // -------------------------------------------------------------------------
-    /// Adds a sentence heard (the mission calls it; see the file comment).
+    /// Adds a sentence heard. The mission calls it at each step, a skill
+    /// cannot (see the file comment).
     /// @param p_sentence The sentence.
     // -------------------------------------------------------------------------
     void hear(Heard p_sentence)
@@ -100,7 +113,8 @@ public:
     // -------------------------------------------------------------------------
     /// @param p_speaker Who said it.
     /// @param p_id Id of the sentence.
-    /// @return True when the microphone heard this sentence of this speaker.
+    /// @return True when the microphone heard this sentence of this speaker
+    ///   since the reset: what @c (heard speaker id) reads.
     // -------------------------------------------------------------------------
     [[nodiscard]] bool hasHeard(std::string_view p_speaker,
                                 std::string_view p_id) const
@@ -116,7 +130,8 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Every sentence heard since the reset, in order.
+    /// @return Every sentence heard since the reset, in the order said: a
+    ///   skill reads the words and the speaker from it.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::span<Heard const> getHeard() const
     {
@@ -124,7 +139,7 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return How far it hears.
+    /// @return The configuration given at construction (how far it hears).
     // -------------------------------------------------------------------------
     [[nodiscard]] MicrophoneDesc const& getConfig() const
     {
@@ -133,7 +148,7 @@ public:
 
 protected:
 
-    /// Nothing to sample from the robot: the mission writes what is heard.
+    /// Samples nothing from the robot: the mission writes what is heard.
     bool sample(RobotRuntime const& /*p_robot*/, Seconds /*p_now*/) override
     {
         return false;

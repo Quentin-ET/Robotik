@@ -29,9 +29,10 @@ static_assert(
 static_assert(CONST_RESULT<decltype(std::declval<Actuators const&>()
                                         .find<robotik::VacuumGripper>("cup"))>);
 static_assert(CONST_RESULT<decltype(std::declval<Actuators const&>()
-                                        .first<robotik::VacuumGripper>())>);
-static_assert(!CONST_RESULT<decltype(std::declval<Actuators&>()
-                                         .first<robotik::VacuumGripper>())>);
+                                        .findFirst<robotik::VacuumGripper>())>);
+static_assert(
+    !CONST_RESULT<decltype(std::declval<Actuators&>()
+                               .findFirst<robotik::VacuumGripper>())>);
 static_assert(CONST_RESULT<
               decltype(std::declval<robotik::Mission const&>().planner())>);
 static_assert(CONST_RESULT<
@@ -58,14 +59,14 @@ static_assert(
 static_assert(!CONST_RESULT<decltype(std::declval<robotik::RobotRuntime&>()
                                          .getKinematics())>);
 
-// What is measured or decided outside the program is written by the
-// session only: a skill cannot fake a joint reading, a vacuum, a fault, a new
-// device or another id.
+// Only the runtime writes sensor readings and device state. A skill cannot
+// change a measured joint position, vacuum state, fault, device list or robot
+// id.
 template <typename R>
 concept WritesMeasures =
     requires(R& p_robot) { p_robot.getJoints().measure(0, 0.0, 0.0); } ||
     requires(R& p_robot) { p_robot.getJoints().place(0, 0.0); } ||
-    requires(R& p_robot) { p_robot.getJoints().home(0, 0.0); } ||
+    requires(R& p_robot) { p_robot.getJoints().setHome(0, 0.0); } ||
     requires(R& p_robot) { p_robot.getResources().fail("arm"); } ||
     requires(R& p_robot) { p_robot.getResources().restoreAll(); } ||
     requires(R& p_robot) {
@@ -87,6 +88,7 @@ template <typename C>
 concept CupWritesVacuum = requires(C& p_cup) { p_cup.measureHolding(true); };
 static_assert(!CupWritesVacuum<robotik::VacuumGripper>);
 
+// -----------------------------------------------------------------------------
 TEST(ConstAccess, ConstObjectsGiveConstParts)
 {
     SUCCEED() << "checked by the static_asserts of this file";

@@ -5,6 +5,15 @@ description: Edit or extend the RobotIK documentation in doc/ (tutorials, guides
 
 # RobotIK documentation
 
+## Check the required information
+
+Before making changes, check that the request and the available project sources
+provide all information needed for the task. Read the relevant files first.
+If required information is still missing or ambiguous, ask the user precise
+questions and wait for their answers before making changes that depend on them.
+Do not replace missing information with assumptions. Work that does not depend
+on those answers can continue.
+
 Audience: people with no robotics background, often French. The goal: pages
 that read as if an experienced developer explained what they understood,
 not as if a tool described a repository. Few good pages beat many thin ones.
@@ -156,7 +165,7 @@ std::span<Waypoint const> getWaypoints() const;
 ## Checks before a commit
 
 - Every tutorial step and every quoted output is run for real
-  (`./build/linux-gcc-debug/bin/RobotIK-Headless ... --trace`) and pasted, not
+  (`./build/linux-gcc-debug/bin/robotik-run ... --trace`) and pasted, not
   invented. Experiment on the `build/linux-gcc-debug/lib/robotik/plugins/...`
   copy; `make <target>` restores it.
 - Code excerpts come from real files (prefer HelloWorld and
@@ -167,3 +176,20 @@ std::span<Waypoint const> getWaypoints() const;
   repository an hour ago. Is the first paragraph a problem they have? Is
   every robotics word defined or linked? Can they run what the page shows?
 - Do not document what does not exist; mark future work as such.
+
+## C++ function separators
+
+In `.cpp` files, put `// ` followed by 77 dashes before each named function
+or method definition, above its attached comments. Keep lambdas unchanged.
+After editing C++ sources, run the [separator script](../../../scripts/add_cpp_separators.py)
+on the files you changed, from the repository root:
+
+```bash
+python3 scripts/add_cpp_separators.py path/to/file.cpp
+python3 scripts/add_cpp_separators.py --check path/to/file.cpp
+```
+
+Requires Python 3 and Universal Ctags with JSON support (`universal-ctags`
+on Debian). Directory arguments recurse, excluding `external/` and `build/`.
+The script keeps existing separators and can run again without adding duplicates.
+Review macro-generated definitions manually.

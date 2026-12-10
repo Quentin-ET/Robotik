@@ -22,7 +22,7 @@ struct Spelling
     std::string_view extension;
 };
 
-static constexpr std::array<Spelling, 15> SPELLINGS{ {
+static constexpr std::array<Spelling, 21> SPELLINGS{ {
     { FileRole::World, ".world.yaml" },
     { FileRole::Scenario, ".scenario.yaml" },
     { FileRole::Rl, ".rl.yaml" },
@@ -31,6 +31,9 @@ static constexpr std::array<Spelling, 15> SPELLINGS{ {
     { FileRole::Trajectory, ".trajectory.yaml" },
     { FileRole::Story, ".story.yaml" },
     { FileRole::Experiment, ".experiment.yaml" },
+    { FileRole::Robot, ".robot.yaml" },
+    { FileRole::Factory, ".factory.yaml" },
+    { FileRole::Regressions, ".regressions.yaml" },
     { FileRole::World, ".world.yml" },
     { FileRole::Scenario, ".scenario.yml" },
     { FileRole::Rl, ".rl.yml" },
@@ -38,14 +41,19 @@ static constexpr std::array<Spelling, 15> SPELLINGS{ {
     { FileRole::Trajectory, ".trajectory.yml" },
     { FileRole::Story, ".story.yml" },
     { FileRole::Experiment, ".experiment.yml" },
+    { FileRole::Robot, ".robot.yml" },
+    { FileRole::Factory, ".factory.yml" },
+    { FileRole::Regressions, ".regressions.yml" },
 } };
 
+// -----------------------------------------------------------------------------
 /// True when the file name ends with .yaml or .yml.
 static bool yaml(std::string_view p_name)
 {
     return p_name.ends_with(".yaml") || p_name.ends_with(".yml");
 }
 
+// -----------------------------------------------------------------------------
 FileRole fileRole(std::filesystem::path const& p_file)
 {
     std::string const name = p_file.filename().string();
@@ -60,6 +68,7 @@ FileRole fileRole(std::filesystem::path const& p_file)
     return FileRole::Unknown;
 }
 
+// -----------------------------------------------------------------------------
 char const* roleExtension(FileRole p_role)
 {
     for (Spelling const& spelling : SPELLINGS)
@@ -72,6 +81,7 @@ char const* roleExtension(FileRole p_role)
     return "";
 }
 
+// -----------------------------------------------------------------------------
 std::string roleStem(std::filesystem::path const& p_file)
 {
     std::string name = p_file.filename().string();
@@ -93,6 +103,7 @@ std::string roleStem(std::filesystem::path const& p_file)
     return name;
 }
 
+// -----------------------------------------------------------------------------
 bool runnableRole(std::filesystem::path const& p_file)
 {
     switch (fileRole(p_file))
@@ -108,6 +119,9 @@ bool runnableRole(std::filesystem::path const& p_file)
         case FileRole::Domain:
         case FileRole::Trajectory:
         case FileRole::Story:
+        case FileRole::Robot:
+        case FileRole::Factory: // robotik-run only: several cells at once.
+        case FileRole::Regressions: // read by an experiment.
             break;
     }
     return false;

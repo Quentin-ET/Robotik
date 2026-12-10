@@ -6,7 +6,7 @@
 // See LICENSING.md for details.
 
 /// @file Measurements.hpp
-/// Physical quantities measured on a robot, in SI units.
+/// Describes what the robot measures, with units and the time of each reading.
 ///
 /// These plain structs are what sensors produce and what backends report. Every
 /// sensor reading starts with a @ref robotik::Measurement header: when it was
@@ -38,7 +38,7 @@ namespace robotik
 /// Always check @ref valid first: a failed sensor keeps its last values.
 ///
 /// @code
-/// robotik::ImuReading const& r = imu.reading();
+/// robotik::ImuReading const& r = imu.getReading();
 /// if (r.valid && r.stamp > last_used)
 ///     use(r);
 /// @endcode
@@ -62,31 +62,31 @@ struct Measurement
 ///
 /// @code
 /// robotik::Twist const& v = robot.getBase().twist;
-/// double const speed = robotik::norm(v.linear);
+/// robotik::LinearVelocity const speed = robotik::norm(v.linear);
 /// @endcode
 // ****************************************************************************
 struct Twist
 {
-    /// Linear velocity (SI: m/s).
-    Vector3 linear = Vector3::ZERO;
-    /// Angular velocity (SI: rad/s).
-    Vector3 angular = Vector3::ZERO;
+    /// Linear velocity.
+    Vector3mps linear = Vector3mps::ZERO;
+    /// Angular velocity.
+    Vector3radps angular = Vector3radps::ZERO;
 };
 
 // ****************************************************************************
 /// Force and torque applied at the origin of a frame.
 ///
 /// @code
-/// robotik::Wrench const& w = ft.reading().wrench;
-/// bool const contact = robotik::norm(w.force) > 2.0;
+/// robotik::Wrench const& w = ft.getReading().wrench;
+/// bool const contact = robotik::norm(w.force) > robotik::Force(2.0);
 /// @endcode
 // ****************************************************************************
 struct Wrench
 {
-    /// Force (SI: N).
-    Vector3 force = Vector3::ZERO;
-    /// Torque about the frame origin (SI: N.m).
-    Vector3 torque = Vector3::ZERO;
+    /// Force.
+    Vector3N force = Vector3N::ZERO;
+    /// Torque about the frame origin.
+    Vector3Nm torque = Vector3Nm::ZERO;
 };
 
 // ****************************************************************************
@@ -110,17 +110,17 @@ struct BaseState
 /// One inertial measurement, in the sensor frame.
 ///
 /// @code
-/// robotik::ImuReading const& r = imu.reading();
-/// double const spin = r.angular_velocity.z; // rad/s about the sensor Z
+/// robotik::ImuReading const& r = imu.getReading();
+/// robotik::AngularVelocity const spin = r.angular_velocity.z; // sensor Z
 /// @endcode
 // ****************************************************************************
 struct ImuReading: Measurement
 {
     /// Specific force: acceleration minus gravity, so +9.81 along the up
     /// axis at rest (SI: m/s^2), in the sensor frame.
-    Vector3 acceleration = Vector3::ZERO;
-    /// Angular velocity (SI: rad/s), in the sensor frame.
-    Vector3 angular_velocity = Vector3::ZERO;
+    Vector3mps2 acceleration = Vector3mps2::ZERO;
+    /// Angular velocity, in the sensor frame.
+    Vector3radps angular_velocity = Vector3radps::ZERO;
     /// Sensor frame in the world frame (fused attitude).
     Quaternion orientation;
 };
@@ -133,7 +133,7 @@ struct ImuReading: Measurement
 /// @code
 /// robotik::RangeScanReading const& s = lidar.getReading();
 /// for (std::size_t i = 0; i < s.ranges.size(); ++i)
-///     if (s.ranges[i] < 0.3f)
+///     if (s.ranges[i] < Lengthf(0.3F))
 ///         std::cout << "obstacle at " << (s.angle_min + double(i) *
 ///         s.increment).value() << '\n';
 /// @endcode
@@ -141,7 +141,7 @@ struct ImuReading: Measurement
 struct RangeScanReading: Measurement
 {
     /// One distance per beam (SI: m); max_range when nothing was hit.
-    std::vector<float> ranges;
+    std::vector<Lengthf> ranges;
     /// Angle of the first beam in the scan plane (XY of the sensor frame).
     Radians angle_min{};
     /// Angle between two beams.
@@ -154,7 +154,7 @@ struct RangeScanReading: Measurement
 /// Wrench a link receives from its parent link.
 ///
 /// @code
-/// double const fz = ft.reading().wrench.force.z;
+/// double const fz = ft.getReading().wrench.force.z;
 /// @endcode
 // ****************************************************************************
 struct ForceTorqueReading: Measurement

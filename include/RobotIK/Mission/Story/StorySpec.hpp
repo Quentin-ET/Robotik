@@ -6,12 +6,9 @@
 // See LICENSING.md for details.
 
 /// @file StorySpec.hpp
-/// What the actors of a world do during a scenario, written as data: the
-/// people of a hall, a forklift, a dog. They are not robots: no skill drives
-/// them, no physics moves them. A *story* is a list of *events*; an event
-/// starts when its condition becomes true and plays a list of *actions*
-/// (walk to a place, turn to the robot, say a sentence, wait...). The idea
-/// comes from the storyboard of ASAM OpenSCENARIO, used to test cars.
+/// Describes the events of a story and the actions of its people, vehicles or
+/// animals. A condition starts an event, which then runs its list of actions.
+/// These actors follow the story; robot skills do not control them.
 ///
 /// The Package layer reads it from the @c story: section of a scenario file
 /// (doc/reference/story-file.md); a program may also fill it in C++.
@@ -92,9 +89,10 @@ struct StoryAction;
 /// The keywords of the built-in actions. Any other keyword of a story file
 /// is a @ref StoryAction::Type::Custom action.
 inline constexpr std::array<std::string_view, 20> STORY_KEYWORDS = {
-    "walk_to", "run_to", "follow_path", "follow", "turn_to", "wait",
-    "wait_until", "say", "play", "expression", "teleport", "show",
-    "hide", "set", "add", "start", "stop", "choose", "parallel", "race"
+    "walk_to",  "run_to",     "follow_path", "follow",   "turn_to",
+    "wait",     "wait_until", "say",         "play",     "expression",
+    "teleport", "show",       "hide",        "set",      "add",
+    "start",    "stop",       "choose",      "parallel", "race"
 };
 
 // ****************************************************************************
@@ -156,29 +154,29 @@ struct StoryAction
     /// Walk or run.
     Gait gait = Gait::Walk;
     /// Speed (m/s), or nothing: the speed of the gait.
-    std::optional<double> speed;
+    std::optional<LinearVelocity> speed;
     /// @c walk_to stops this far from the target (m), body radius added;
     /// @c follow keeps this distance.
-    double distance = 0.0;
+    Length distance{ 0.0 };
     /// @c follow: 0 behind the target, +1 at its left, -1 at its right
     /// (@c beside: left | right), @ref distance away from it.
     int beside = 0;
     /// @c follow_path starts again at the first point; @c play loops.
     bool loop = false;
     /// @c turn_to a heading (rad) instead of a target.
-    std::optional<double> heading;
+    std::optional<Radians> heading;
 
     // --- Time --------------------------------------------------------------
     /// @c wait, @c play, @c say, @c expression: how long (s). For @c wait,
     /// with @ref duration_max, a time drawn in [duration, duration_max].
-    double duration = 0.0;
+    Seconds duration{ 0.0 };
     /// Upper bound of a drawn time; 0: not drawn.
-    double duration_max = 0.0;
+    Seconds duration_max{ 0.0 };
     /// @c wait_until, @c follow: the condition that ends it (PDDL notation).
     std::string condition;
     /// Gives up after this time (s); 0: never. @c walk_to, @c follow_path,
     /// @c wait_until: the event fails. @c follow: the action ends normally.
-    double timeout = 0.0;
+    Seconds timeout{ 0.0 };
 
     // --- Speech, clips, variables -------------------------------------------
     /// @c say: id of the sentence, for @c (said who id); @c set/@c add: the
@@ -186,8 +184,16 @@ struct StoryAction
     std::string name;
     /// @c say: the sentence.
     std::string text;
+    /// @c say: the sentences to draw from (@c text: @c { one_of: [...] }),
+    /// one at each run of the action, by the random stream of the event;
+    /// empty: @ref text.
+    std::vector<std::string> texts;
     /// @c say: whom it speaks to (for the report; it turns to them).
     std::string to;
+    /// @c say: what the sentence tells, a value per slot (@c tells:).
+    std::map<std::string, std::string, std::less<>> tells;
+    /// @c say: the slots it asks for (@c asks:).
+    std::vector<std::string> asks;
     /// @c set/@c add: the value; @c expression: the weight in [0, 1];
     /// @c show: 1 or 0.
     double value = 0.0;
@@ -234,7 +240,7 @@ struct StoryEvent
     /// Events that must be done before it starts.
     std::vector<std::string> after;
     /// Time between the start and the first action (s).
-    double delay = 0.0;
+    Seconds delay{ 0.0 };
     /// Times it may run; 0: no limit. It starts again on the next rising
     /// edge of @ref start.
     std::uint32_t repeat = 1U;
@@ -247,10 +253,33 @@ struct StoryEvent
 };
 
 // ****************************************************************************
+/// A named point of the floor, where people go: fixed in the world, or
+/// attached to an entity (a spot in front of a robot that moves).
+// ****************************************************************************
+struct StoryPlace
+{
+    /// Without @ref of: the point in the world frame (m). With it: the point
+    /// in the frame of the entity, x forward and y left, turned by the
+    /// heading of the entity only.
+    Vector3 point{ Vector3::ZERO };
+    /// The entity the place follows; empty for a fixed place.
+    std::string of;
+};
+
+// ----------------------------------------------------------------------------
+/// Where a place is now.
+/// @param p_place The place.
+/// @param p_of Pose of the entity it follows; ignored for a fixed place.
+/// @return The point in the world frame, at the height of the place.
+// ----------------------------------------------------------------------------
+[[nodiscard]] Vector3 placePoint(StoryPlace const& p_place, Pose const& p_of);
+
+// ****************************************************************************
 /// What the actors do during a scenario (@c story: of a scenario file).
 /// @code
 /// robotik::StorySpec story;
-/// story.places["desk"] = robotik::Vector3(1.0, 0.0, 0.0);
+/// story.places["desk"] = { .point = robotik::Vector3(1.0, 0.0, 0.0) };
+/// story.places["in_front_of_robot"] = { .point = robotik::Vector3(1.2, 0.0, 0.0), .of = "robot" };
 /// story.events.push_back({ .id = "arrive", .actor = "visitor",
 ///                          .actions = { { .type = robotik::StoryAction::Type::WalkTo,
 ///                                         .targets = { { .reference = "desk" } } } } });
@@ -258,8 +287,8 @@ struct StoryEvent
 // ****************************************************************************
 struct StorySpec
 {
-    /// Named points of the floor (m, world frame): where people go.
-    std::map<std::string, Vector3, std::less<>> places;
+    /// Named points of the floor: where people go.
+    std::map<std::string, StoryPlace, std::less<>> places;
     /// Story variables and their value at the start: @c (story_var name).
     std::map<std::string, double, std::less<>> variables;
     /// Every event, in file order.

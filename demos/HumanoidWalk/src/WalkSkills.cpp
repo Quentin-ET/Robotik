@@ -7,8 +7,8 @@
 
 #include "WalkSkills.hpp"
 
+#include "RobotIK/Autonomy/Context.hpp"
 #include "RobotIK/Robot/Robot.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
 #include "RobotIK/Robot/Sensors/Imu.hpp"
 
 #include <algorithm>
@@ -16,9 +16,11 @@
 /// Gravity along the IMU z axis above which the robot lies down (upright: -1).
 #define FALLEN_GRAVITY_Z -0.5
 
-/// Damping mode of the LimX controllers: no stiffness, a viscous brake
-/// (JointGains::velocity_kp = kd). Without its IMU the robot cannot balance:
-/// it sags to the ground instead of freezing in a stiff pose.
+// -----------------------------------------------------------------------------
+/// Apply a brake that increases with speed, without pulling the joints towards
+/// a fixed position. JointGains::velocity_kp uses kd. If the balance sensor is
+/// lost, the robot settles towards the ground instead of holding a stiff
+/// posture.
 static void damp(robotik::JointSet& p_joints,
                  std::vector<robotik::JointId> const& p_ids)
 {
@@ -28,6 +30,7 @@ static void damp(robotik::JointSet& p_joints,
     }
 }
 
+// -----------------------------------------------------------------------------
 // ****************************************************************************
 StandSkill::StandSkill(WalkBody p_body,
                        std::vector<double> p_posture,
@@ -38,11 +41,13 @@ StandSkill::StandSkill(WalkBody p_body,
 {
 }
 
+// -----------------------------------------------------------------------------
 void StandSkill::reset()
 {
     m_elapsed = robotik::Seconds{};
 }
 
+// -----------------------------------------------------------------------------
 robotik::Status StandSkill::tick(robotik::RobotContext& p_context,
                                  robotik::Seconds p_dt)
 {
@@ -56,15 +61,17 @@ robotik::Status StandSkill::tick(robotik::RobotContext& p_context,
                                    : robotik::Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void StandSkill::cancel(robotik::RobotContext& p_context)
 {
     p_context.robot.getJoints().hold();
 }
 
+// -----------------------------------------------------------------------------
 // ****************************************************************************
 WalkSkill::WalkSkill(WalkBody p_body,
                      WalkPolicy& p_policy,
-                     std::array<double, 3> const& p_command,
+                     robotik::PlanarVelocity const& p_command,
                      robotik::Seconds p_duration,
                      robotik::Seconds p_period)
     : m_body(std::move(p_body)),
@@ -77,6 +84,7 @@ WalkSkill::WalkSkill(WalkBody p_body,
 {
 }
 
+// -----------------------------------------------------------------------------
 void WalkSkill::reset()
 {
     m_policy.reset();
@@ -84,17 +92,18 @@ void WalkSkill::reset()
     m_wait = robotik::Seconds{};
 }
 
+// -----------------------------------------------------------------------------
 robotik::Status WalkSkill::tick(robotik::RobotContext& p_context,
                                 robotik::Seconds p_dt)
 {
     robotik::Robot& robot = p_context.robot;
-    auto const* imu = robot.getSensors().find<robotik::Imu>(m_body.imu);
-    if (imu == nullptr || !imu->reading().valid)
+    auto const* imu = robot.findSensor<robotik::Imu>(m_body.imu);
+    if (imu == nullptr || !imu->getReading().valid)
     {
         damp(robot.getJoints(), m_body.joints);
         return fail("no_imu_reading", "the IMU gives no valid reading");
     }
-    robotik::ImuReading const& reading = imu->reading();
+    robotik::ImuReading const& reading = imu->getReading();
     robotik::Vector3 const gravity =
         reading.orientation.conjugate() * robotik::Vector3(0.0, 0.0, -1.0);
     if (gravity.z > FALLEN_GRAVITY_Z)
@@ -110,17 +119,18 @@ robotik::Status WalkSkill::tick(robotik::RobotContext& p_context,
         robotik::JointSet& joints = robot.getJoints();
         for (std::size_t i = 0; i < m_body.joints.size(); ++i)
         {
-            m_positions[i] = joints.position(m_body.joints[i]);
-            m_velocities[i] = joints.velocity(m_body.joints[i]);
+            m_positions[i] = joints.getPosition(m_body.joints[i]);
+            m_velocities[i] = joints.getVelocity(m_body.joints[i]);
         }
-        std::array<double, 3> command{};
-        std::array<double, 3> const& limit = m_policy.contract().max_command;
-        for (std::size_t i = 0; i < command.size(); ++i)
-        {
-            command[i] = std::clamp(m_command[i], -limit[i], limit[i]);
-        }
+        robotik::PlanarVelocity command{};
+        robotik::PlanarVelocity const& limit = m_policy.contract().max_command;
+        command.forward =
+            std::clamp(m_command.forward, -limit.forward, limit.forward);
+        command.lateral =
+            std::clamp(m_command.lateral, -limit.lateral, limit.lateral);
+        command.yaw = std::clamp(m_command.yaw, -limit.yaw, limit.yaw);
         WalkInput const input{ reading.orientation,
-                               reading.angular_velocity,
+                               robotik::plain(reading.angular_velocity),
                                command,
                                m_positions,
                                m_velocities };
@@ -136,6 +146,7 @@ robotik::Status WalkSkill::tick(robotik::RobotContext& p_context,
     return done ? robotik::Status::SUCCESS : robotik::Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void WalkSkill::cancel(robotik::RobotContext& p_context)
 {
     p_context.robot.getJoints().hold();

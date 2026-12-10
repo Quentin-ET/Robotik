@@ -6,7 +6,7 @@ Several parts of a program want to move the same robot: a behavior tree, a plan,
 
 ## 🔩 A resource and its lease
 
-A resource is a part that two skills must not use at once in conflicting ways. Each actuator and each sensor of the world is a resource with the same name (`arm`, `gripper`, `wrist_camera`); a scenario logic can add more, for example a zone of the table. The `ResourceManager` keeps them in arrays indexed by a `ResourceId`: a name, a health (failed or not), one exclusive owner, and a count of shared users. With several robots, one manager holds the resources of the whole world, so names are unique in the world.
+A resource is a part that two skills must not use at once in conflicting ways. Each actuator and each sensor of the world is a resource named after its robot (`left.arm`, `left.gripper`, `right.wrist_camera`); a scenario logic can add more, for example a zone of the table. The `ResourceManager` keeps them in arrays indexed by a `ResourceId`: a name, a health (failed or not), one exclusive owner, and a count of shared users. With several robots, one manager holds the resources of the whole world, and two robots may both have an `arm`. A file may write the short name (`arm`) when one robot only has this device. In C++, a skill reserves the resource of the device it found: `actuators.getResource(*group)`.
 
 A `ResourceLease` is the right to use a set of resources. `acquire` gives all of them or none, so a skill never holds half of what it needs. Before acquiring, the manager sorts the requirements and merges the duplicates: a resource asked twice is held once, and exclusive access wins over shared access. An unknown id is a conflict, never a write outside the arrays. The lease gives the resources back when it is released or destroyed.
 
@@ -82,7 +82,7 @@ Resources, beliefs and preconditions answer different questions. A decision that
 | Question about a camera and a cube | Answered by |
 |------------------------------------|-------------|
 | Does the camera work? Who uses it? | `ResourceManager` |
-| Does the robot believe it saw the cube? | `WorldModel` |
+| Does the robot believe it saw the cube? | `Beliefs` |
 | Is the cube really there? | the ground truth (assertions only) |
 | May the robot grasp the cube now? | a precondition of the skill |
 | Must the cube be in the box? | the goal of the planner |

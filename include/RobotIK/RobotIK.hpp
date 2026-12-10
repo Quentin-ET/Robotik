@@ -6,7 +6,7 @@
 // See LICENSING.md for details.
 
 /// @file RobotIK.hpp
-/// One include for the whole public API of RobotIK.
+/// Includes the public RobotIK types that a C++ program uses most often.
 ///
 /// RobotIK has three layers; each one works without the ones above it
 /// (see doc/reference/glossary.md):
@@ -56,10 +56,10 @@
 #include "RobotIK/Mission/Faults.hpp"
 #include "RobotIK/Mission/Learning/Environment.hpp"
 #include "RobotIK/Common/Metrics.hpp"
-#include "RobotIK/Autonomy/Perception/Detector.hpp"
+#include "RobotIK/Autonomy/Perception/CameraDetector.hpp"
 #include "RobotIK/Autonomy/Perception/Localization.hpp"
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
 #include "RobotIK/Mission/ScenarioLogic.hpp"
-#include "RobotIK/Autonomy/SkillScheduler.hpp"
+#include "RobotIK/Autonomy/Skills/SkillScheduler.hpp"
 #include "RobotIK/Autonomy/Skills/MotionSkills.hpp"
 #include "RobotIK/Autonomy/Skills/SkillNodes.hpp"

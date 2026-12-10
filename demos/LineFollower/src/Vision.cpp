@@ -27,17 +27,19 @@
 #define TAG_HAMMING_BITS 1
 #define TAG_MAX_DISTANCE_M 1.5
 
+// -----------------------------------------------------------------------------
 // Wraps the RGB8 image without copying it.
 static cv::Mat wrap(robotik::Image const& p_image)
 {
-    return cv::Mat(static_cast<int>(p_image.height()),
-                   static_cast<int>(p_image.width()),
+    return cv::Mat(static_cast<int>(p_image.getHeight()),
+                   static_cast<int>(p_image.getWidth()),
                    CV_8UC3,
-                   const_cast<std::uint8_t*>(p_image.bytes().data()),
-                   p_image.stride());
+                   const_cast<std::uint8_t*>(p_image.getBytes().data()),
+                   p_image.getStride());
 }
 
-AprilTagDetector::AprilTagDetector(double p_tag_size)
+// -----------------------------------------------------------------------------
+AprilTagDetector::AprilTagDetector(robotik::Length p_tag_size)
     : m_tag_size(p_tag_size),
       m_family(tag36h11_create()),
       m_detector(apriltag_detector_create())
@@ -47,17 +49,19 @@ AprilTagDetector::AprilTagDetector(double p_tag_size)
     m_detector->nthreads = 1;
 }
 
+// -----------------------------------------------------------------------------
 AprilTagDetector::~AprilTagDetector()
 {
     apriltag_detector_destroy(m_detector);
     tag36h11_destroy(m_family);
 }
 
+// -----------------------------------------------------------------------------
 void AprilTagDetector::detect(robotik::CameraFrame const& p_frame,
                               robotik::Detections& p_detections)
 {
-    if (p_frame.rgb.format() != robotik::PixelFormat::RGB8 ||
-        p_frame.rgb.empty())
+    if (p_frame.rgb.getFormat() != robotik::PixelFormat::RGB8 ||
+        p_frame.rgb.isEmpty())
     {
         return;
     }
@@ -79,7 +83,7 @@ void AprilTagDetector::detect(robotik::CameraFrame const& p_frame,
         {
             continue;
         }
-        apriltag_detection_info_t info{ tag,           m_tag_size,
+        apriltag_detection_info_t info{ tag,           m_tag_size.value(),
                                         intrinsics.fx, intrinsics.fy,
                                         intrinsics.cx, intrinsics.cy };
         apriltag_pose_t pose;
@@ -115,11 +119,13 @@ void AprilTagDetector::detect(robotik::CameraFrame const& p_frame,
                           static_cast<int>(y1) };
         auto r = [&pose](int p_row, int p_col)
         { return MATD_EL(pose.R, p_row, p_col); };
-        detection.pose =
-            robotik::Pose{ { MATD_EL(pose.t, 0, 0),
-                             MATD_EL(pose.t, 1, 0),
-                             MATD_EL(pose.t, 2, 0) },
-                           robotik::Quaternion::fromBasis({ r(0, 0), r(1, 0), r(2, 0) }, { r(0, 1), r(1, 1), r(2, 1) }, { r(0, 2), r(1, 2), r(2, 2) }) };
+        detection.pose = robotik::Pose{ { MATD_EL(pose.t, 0, 0),
+                                          MATD_EL(pose.t, 1, 0),
+                                          MATD_EL(pose.t, 2, 0) },
+                                        robotik::Quaternion::fromBasis(
+                                            { r(0, 0), r(1, 0), r(2, 0) },
+                                            { r(0, 1), r(1, 1), r(2, 1) },
+                                            { r(0, 2), r(1, 2), r(2, 2) }) };
         matd_destroy(pose.R);
         matd_destroy(pose.t);
         p_detections.items.push_back(std::move(detection));
@@ -127,11 +133,12 @@ void AprilTagDetector::detect(robotik::CameraFrame const& p_frame,
     apriltag_detections_destroy(found);
 }
 
+// -----------------------------------------------------------------------------
 void LineDetector::detect(robotik::CameraFrame const& p_frame,
                           robotik::Detections& p_detections)
 {
-    if (p_frame.rgb.format() != robotik::PixelFormat::RGB8 ||
-        p_frame.rgb.empty())
+    if (p_frame.rgb.getFormat() != robotik::PixelFormat::RGB8 ||
+        p_frame.rgb.isEmpty())
     {
         return;
     }

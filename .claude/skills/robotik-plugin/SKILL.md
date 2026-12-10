@@ -1,9 +1,18 @@
 ---
 name: robotik-plugin
-description: Create, rename or extend a RobotIK plugin (demos/<Name>/ with plugin.yaml, Makefile, src/Plugin.cpp, scenario logics). Use when adding a demo, a scenario to a plugin, a menu/panel/key binding, or debugging "scenario is not in a plugin package", id mismatch, library not found.
+description: Create, rename or extend a RobotIK plugin (a folder under demos/ with plugin.yaml, Makefile, src/Plugin.cpp, scenario logics). Use when adding a demo, a scenario to a plugin, a menu/panel/key binding, or debugging "scenario is not in a plugin package", id mismatch, library not found.
 ---
 
 # RobotIK plugin
+
+## Check the required information
+
+Before making changes, check that the request and the available project sources
+provide all information needed for the task. Read the relevant files first.
+If required information is still missing or ambiguous, ask the user precise
+questions and wait for their answers before making changes that depend on them.
+Do not replace missing information with assumptions. Work that does not depend
+on those answers can continue.
 
 Template to copy: `doc/tutorials/HelloWorld/` (4 lessons: ScenarioLogic only, joints/FK,
 IK, skill + behavior tree; panel, menu, key 'H'). Reference demo with
@@ -32,7 +41,7 @@ perception + BT: `demos/PickAndPlace/`.
 5. Build + run:
    ```bash
    make <target>
-   ./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/<Name>/scenarios/<s>.scenario.yaml --trace
+   ./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/<Name>/scenarios/<s>.scenario.yaml --trace
    ```
    The root `make` builds the plugins listed in `PLUGINS` (root `Makefile`).
 
@@ -94,9 +103,20 @@ canvas (`text`, `textColored`, `button`, `checkbox`,
   handles, never a bare `double` for a quantity; write values with
   `using namespace robotik::literals;` (`0.01_m`, `2.0_s`).
 - Names: `getX`/`setX`/`isX`/`hasX`/`countX`, actions are verbs (AGENTS.md).
+- `friend` declarations go at the top of the class body, before `public:`,
+  never after a `private:`; one `//` line says why:
+  ```cpp
+  class VacuumGripper final: public Actuator
+  {
+      // The runtime writes the measured vacuum (RobotRuntime::measureHolding).
+      friend class RobotRuntime;
+
+  public:
+      ...
+  ```
 - Must run headless (no view, no camera image → `perception: { blind: truth }`).
 - `host.clock: plugin` (or `clock: plugin` on one scenario entry) → `update(dt)` must advance the simulation itself.
-- Models are asset ids (`robotik.robots.robot_6axis`), never paths; a
+- Models are asset ids (`robotik.robots.generic.arm6.robot_6axis`), never paths; a
   plugin-local pack goes in `demos/<Name>/data/pack.yaml` +
   `resources.directory: data`.
 
@@ -104,7 +124,7 @@ canvas (`text`, `textColored`, `button`, `checkbox`,
 
 The demo plugins exist to prove that RobotIK fits **any** robot project
 (arm, humanoid, fly, mobile robot, hexapod...). So the core (`src/RobotIK/`,
-`include/`) and the hosts (`src/Simulator/`, `src/Headless/`) must not know a demo:
+`include/`) and the hosts (`src/sim/`, `src/run/`, `src/host/`) must not know a demo:
 
 - no demo name, object id, joint name, tool kind or task in core code
   (`red_cube`, `drill_spindle_joint`, "painting"...);
@@ -123,9 +143,9 @@ Known leaks (October 2026), to fix:
 | `Cell/RoboticCell.cpp` `(holding g)` | only for `VacuumGripper` | a gripper interface (`holding`, `label`, `RoboticCell::held`) for any grasping actuator |
 | `Robot/SceneView.hpp` `openCanvas`, `ink` | the Painter sheet in the backend interface | a generic dynamic texture on an entity |
 | `Mission/Mission.cpp` built-in `Home` | needs an arm joint group; no sense for a humanoid or a fly | `Home` only when the robot declares a `home:` pose |
-| `src/Simulator/TeachPanel.cpp` `triggerTool` | knows vacuum, gripper, drill and `drill_spindle_joint` | each tool declares its trigger (actuator) in its pack |
+| `src/sim/TeachPanel.cpp` `triggerTool` | knows vacuum, gripper, drill and `drill_spindle_joint` | each tool declares its trigger (actuator) in its pack |
 | `ecs::Shape` | box and container only | sphere, cylinder, mesh |
-| `Autonomy/Perception/WorldModel.cpp` monocular estimate | objects on a known top plane (tabletop) | a depth source or a declared support |
+| `Autonomy/Beliefs.cpp` monocular estimate | objects on a known top plane (tabletop) | a depth source or a declared support |
 
 ## Errors
 
@@ -140,3 +160,20 @@ Known leaks (October 2026), to fix:
 Tests touching plugins: `tests/Plugin/TestPlugin.cpp` (HelloWorld ids,
 panel text `updates=N keys=N homes=N`, scenario names). Update them if you
 change HelloWorld.
+
+## C++ function separators
+
+In `.cpp` files, put `// ` followed by 77 dashes before each named function
+or method definition, above its attached comments. Keep lambdas unchanged.
+After editing C++ sources, run the [separator script](../../../scripts/add_cpp_separators.py)
+on the files you changed, from the repository root:
+
+```bash
+python3 scripts/add_cpp_separators.py path/to/file.cpp
+python3 scripts/add_cpp_separators.py --check path/to/file.cpp
+```
+
+Requires Python 3 and Universal Ctags with JSON support (`universal-ctags`
+on Debian). Directory arguments recurse, excluding `external/` and `build/`.
+The script keeps existing separators and can run again without adding duplicates.
+Review macro-generated definitions manually.

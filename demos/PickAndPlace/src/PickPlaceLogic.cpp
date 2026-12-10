@@ -18,6 +18,7 @@ static constexpr double APPROACH_CLEARANCE = 0.10;
 static constexpr double TRANSIT_CLEARANCE = 0.22;
 static constexpr int SKILL_PRIORITY = 100;
 
+// -----------------------------------------------------------------------------
 void PickPlaceLogic::setup(robotik::Mission& p_mission,
                            robotik::SceneView* /*p_view*/)
 {
@@ -45,25 +46,29 @@ void PickPlaceLogic::setup(robotik::Mission& p_mission,
         m_detector->add(prop->id, prop->shape->color);
     }
 
-    robotik::ResourceManager const& resources = p_mission.cell().robot().getResources();
+    robotik::ResourceManager const& resources = p_mission.cell().getResources();
     robotik::ActuatorSet const& actuators = p_mission.cell().robot().getActuators();
     robotik::SkillScheduler& skills = p_mission.skills();
 
     std::vector<robotik::ResourceRequirement> arm;
-    if (auto const* group = actuators.first<robotik::JointGroup>())
+    if (auto const* group = actuators.findFirst<robotik::JointGroup>())
     {
-        arm.push_back(resources.require(group->name()));
+        arm.push_back({ actuators.getResource(*group) });
     }
     std::vector<robotik::ResourceRequirement> gripper;
-    if (auto const* vacuum = actuators.first<robotik::VacuumGripper>())
+    if (auto const* vacuum = actuators.findFirst<robotik::VacuumGripper>())
     {
-        gripper.push_back(resources.require(vacuum->name()));
+        gripper.push_back({ actuators.getResource(*vacuum) });
     }
     std::vector<robotik::ResourceRequirement> camera;
-    if (robotik::Camera const* found = p_mission.cell().camera())
+    // The camera of the robot file (robotik.robots.generic.arm6.arm_6axis_camera); a
+    // world may remove it (sensors: { wrist_camera: ~ }).
+    robotik::Robot const& robot = p_mission.cell().robot();
+    if (robotik::Camera const* found =
+            robot.findSensor<robotik::Camera>("wrist_camera"))
     {
-        camera.push_back(
-            resources.require(found->name(), robotik::Access::Shared));
+        camera.push_back({ robot.getSensors().getResource(*found),
+                           robotik::Access::Shared });
     }
 
     auto describe = [](std::string p_name,
@@ -119,7 +124,7 @@ void PickPlaceLogic::setup(robotik::Mission& p_mission,
               {
                   robotik::VacuumGripper const* vacuum =
                       robotik::findGripper(p_context.robot, std::string{});
-                  return vacuum != nullptr && !vacuum->holding();
+                  return vacuum != nullptr && !vacuum->isHolding();
               } });
         skills.add<robotik::GraspSkill>(std::move(grasp), name);
         if (prop->shape->type == robotik::ShapeDesc::Type::Container)

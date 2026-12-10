@@ -10,7 +10,7 @@ Read only what the task needs. Load a skill instead of reading the docs:
 | Task | Skill (`.claude/skills/`) | Long doc |
 |------|---------------------------|----------|
 | Create / change a plugin (C++ + manifest) | `robotik-plugin` | doc/tutorials/04-your-first-plugin.md |
-| Write world / scenario / experiment YAML, assertions | `robotik-scenario` | doc/reference/scenario-file.md, world-file.md |
+| Write world / scenario / experiment YAML, assertions | `robotik-scenario` | doc/reference/scenario-file.md, world-file.md, ROADMAP-SCENARIOS.md (families of runs) |
 | Make people (actors) move and talk in a scenario | `robotik-scenario` | doc/reference/story-file.md, ROADMAP-HRI.md |
 | Write a skill, a behavior tree, handle faults | `robotik-skill` | doc/concepts/04-skills-and-behavior-trees.md |
 | Plan from a PDDL goal (domain, observers, bindings) | `robotik-skill` | doc/concepts/05-pddl-planner.md |
@@ -40,10 +40,12 @@ doc/reference/glossary.md.
                 \    /
 Common < Hal < Backends < Robot
 
-include/RobotIK/<Layer>/...  public headers; src/RobotIK/<Layer>/... implementation
+include/RobotIK/<Layer>/...  public headers; src/RobotIK/<Layer>/... implementation and private headers
+             (seen by the core and its tests only: robotik-core exports include/ alone)
   Common/   Math (units, Pose, from Compages), Result (+ROBOTIK_TRY), Signal,
-            Config (editable YAML tree), Random (Seed), File, Version,
-            SExpression, Condition (compiled PDDL-like conditions), Metrics
+            Config (editable YAML tree), Random (Seed), Version,
+            Condition (compiled PDDL-like conditions), Metrics,
+            Status, TreeTypes (tree types without BlackThorn)
   Hal/      what a backend implements and sees: RobotBackend, RobotIo (joint
             commands in, measures out), PhysicsWorld (simulation only),
             JointTypes, Measurements, ToolMount, Clock, Pacer
@@ -54,12 +56,16 @@ include/RobotIK/<Layer>/...  public headers; src/RobotIK/<Layer>/... implementat
             Kinematics (Pinocchio), SceneView, Assets/ (packs, resolver),
             Components/ (ECS data on entities)
   Cell/     several robots and objects: CellDesc (data: entities, physics
-            fidelity, assets), RoboticCell (robots, objects, physics, truth,
-            world queries, clock), StandaloneCell (StandaloneCell::open: no
+            fidelity, assets, devices of the cell), RoboticCell (robots,
+            objects, devices `getDevices()`, physics, truth, world queries,
+            clock), StandaloneCell (StandaloneCell::open: no
             job), Grasp/ (how a gripper holds, per fidelity)
-  Autonomy/ what decides: Skills/, SkillScheduler, RobotContext, Status,
-            TreeTypes, Perception/ (WorldModel), Planning/ (Pddl, PlannerSpec,
-            PlanningDomain, PlanExecutor, PlanGraph, Kairos/), Agents/
+  Autonomy/ what decides: Context (CellContext, RobotContext), Beliefs,
+            Skills/ (Skill, CellSkill, SkillScheduler, SkillNodes),
+            Perception/ (CameraDetector, PersonTracker), Planning/ (Pddl,
+            PlannerSpec, PlanningDomain, PlanExecutor, PlanTypes; private in
+            src/: PlanningEngine, PlanGraph, Backchaining, Kairos/), Agents/
+            (Agent, AgentAction, AgentObservation)
   Mission/  a job in C++: MissionSpec (data: controller, faults, perception,
             story, parameters), Mission (step loop, controllers, scheduler,
             beliefs, perception fidelity; owns its RoboticCell: `cell()`),
@@ -68,11 +74,13 @@ include/RobotIK/<Layer>/...  public headers; src/RobotIK/<Layer>/... implementat
             Story/ (actors moved by the story: events, actions, queries)
   Package/  files and plugins: Simulation (scenario = cell + verdict),
             StandaloneSimulation (StandaloneSimulation::open, headless),
-            RunReport, Scenario/ (World, Scenario, Experiment, Assertions,
+            RunReport, Factory (cells joined by buffers, one clock),
+            Scenario/ (World, Scenario, Experiment, FactoryFile, Assertions,
             Trajectory, PackagePath, FileRole), Plugin/ (PluginABI.h,
             PluginAPI.hpp, catalog, session)
-src/Simulator/  RobotIK-Simulator (ImGui host)  src/Headless/  RobotIK-Headless (CLI host)
-demos/<Name>/  a demo plugin: plugin.yaml, <Name>.mk, src/, worlds/, scenarios/, experiments/, data/
+src/sim/  robotik-sim (ImGui host; --headless = robotik-run)  src/run/  robotik-run (CLI host)
+src/host/  robotik-host, shared by the hosts: headless run, TCP socket of another simulator (--external)
+demos/<Name>/  a demo plugin: plugin.yaml, <Name>.mk, src/, worlds/, scenarios/, experiments/, factories/, data/
 doc/tutorials/HelloWorld/  the tutorial plugin (read by tutorials 3-6)
 demos/plugin.mk  shared plugin build recipe        data/packs/<id>/  asset packs (URDF)
 tests/       GoogleTest; tests/Plugin uses doc/tutorials/HelloWorld as fixture
@@ -86,7 +94,8 @@ DualArm (two robots, parallel and temporal PDDL plans), MicroDuck (a small
 walking robot pushing a box in a room, ONNX policy), Reception (people
 played by a story in the hall of a reception robot; the robot looks at,
 greets and answers them: reactive tree, people tracker, YOLOX/YuNet/SFace
-on ONNX, speaker and microphone; see ROADMAP-HRI.md).
+on ONNX, speaker and microphone; see ROADMAP-HRI.md), FactoryLine (two
+stations joined by a belt: a factory file, doc/concepts/10-cells-and-factories.md).
 
 ## Commands
 
@@ -99,11 +108,13 @@ make check-links             # every relative link of the Markdown files resolve
 make check-asan              # tests with ASan (+UBSan if it links: SANITIZER=auto), then in a random order
 make check-valgrind          # = make memcheck: tests under valgrind (values read before written)
 ./build/linux-gcc-debug/bin/RobotIK-tests --gtest_filter='Plugin*'
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/<Name>/scenarios/<s>.scenario.yaml [--seed N] [--trace] [--report r.json] [--real-time [factor]]
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/<Name>/scenarios/<s>.scenario.yaml [--seed N] [--trace] [--report r.json] [--real-time [factor]]
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/FactoryLine/factories/line.factory.yaml   # a factory: no --seed, no --report
+./build/linux-gcc-debug/bin/robotik-sim --headless <same arguments as robotik-run>   # same run, same exit code
 ```
 
 Headless exit code: 0 pass, 2 a run failed, 1 load error. `make` copies
-`worlds/ scenarios/ experiments/ data/` over `build/linux-gcc-debug/lib/robotik/plugins/<Name>/`: edit
+`worlds/ scenarios/ experiments/ factories/ data/` over `build/linux-gcc-debug/lib/robotik/plugins/<Name>/`: edit
 sources, not `build/`. Third parties are MyMakefile 3 targets: the core
 ones in `external/external.mk` (Compages, BlackThorn
 read by their `.mk` files), a plugin's own in its `<Name>.mk`; their commits
@@ -119,7 +130,7 @@ sources. At run time the hosts find the built packages with
   prove RobotIK fits any robot project. Known leaks and the rule:
   `robotik-plugin` skill, "Core stays agnostic". Report a new leak.
 
-- Skills see only `RobotContext` (robot API + `WorldModel` beliefs). Never
+- Skills see only `RobotContext` (robot API + `Beliefs` beliefs). Never
   give them ground truth (`RoboticCell::requirePose/requireQuery`); that is for metrics,
   assertions, RL reward. `RobotRuntime` (own header) owns the `Robot` of
   the skills (composition, `friend`, not a base class) and alone holds the
@@ -129,7 +140,7 @@ sources. At run time the hosts find the built packages with
   and `JointSet` knows no entity (checked in
   `tests/Robot/TestSkillAccess.cpp`). `Autonomy/` is compiled without
   `RobotRuntime.hpp`. A vacuum cup measures
-  `holding()`; what it holds is the `label` the grasp skill wrote (the
+  `isHolding()`; what it holds is the `label` the grasp skill wrote (the
   entity is truth: `RoboticCell::held`). What is measured is written by
   the runtime only (`measureJoint`, `measureHolding`, `measureBase`,
   faults, `addSensor`, `addActuator`).
@@ -138,9 +149,9 @@ sources. At run time the hosts find the built packages with
   truth (`perception.fidelity: truth | noisy_truth`, per object): it is a
   mock of the detectors, done by the `Mission` and written in the run report,
   never by a skill.
-- File names carry their role: `x.world.yaml`, `x.scenario.yaml`,
+- File names carry their role: `x.world.yaml`, `x.robot.yaml`, `x.scenario.yaml`,
   `x.rl.yaml`, `x.bt.yaml`, `x.domain.pddl`, `x.trajectory.yaml`,
-  `x.story.yaml`, `x.experiment.yaml`
+  `x.story.yaml`, `x.experiment.yaml`, `x.factory.yaml`, `x.regressions.yaml`
   (doc/concepts/02-worlds-scenarios-experiments.md).
   id = name without `.yaml` and `.scenario`, other dots → `_`
   (`pick.rl.yaml` → `pick_rl`).
@@ -171,10 +182,29 @@ sources. At run time the hosts find the built packages with
 - `ScenarioLogic::status` ends a run only when the scenario has no behavior tree
   and no planner.
 - Several robots in a world share one physics, one `ResourceManager`, one
-  `SkillScheduler` and the beliefs: device names are unique in the world;
+  `SkillScheduler` and the beliefs: a device belongs to its robot, its
+  resource is `<robot>.<device>` (`left.arm`; short name accepted when
+  unique), C++ reserves `devices.getResource(device)`;
   `SkillSpec::robot` says which robot a skill drives; with several
-  robots the beliefs are in the world frame (`Mission::beliefFrame`), a
-  robot alone keeps its base frame. `RoboticCell::robot()` is the first one.
+  robots the beliefs are in the world frame (`beliefFrame(mission)`), a
+  robot alone keeps its base frame; a skill calls `toBase(context, p)`. No
+  robot is implicit: `requireRobot(id)` / `findRobot(id)` (`requireRuntime`,
+  `findRuntime`); `robot()`, `runtime()`, `requireContext()`, `onlyRobot(desc)`
+  throw with several robots. A device: `robot.requireSensor<T>(name)`,
+  `requireActuator<T>(name)` (`find...` for a name read in a file).
+  `ScenarioLogic::act`/`status` run once per robot; the planner, tree
+  conditions and observers read `Mission::getCellContext()` (`CellContext`:
+  beliefs, time, `team` = every robot, `devices`; no robot: `onlyRobot(context)`
+  throws with several). A skill that drives no robot (a belt) derives from
+  `CellSkill` (empty `robot`, no precondition). A device fixed to the cell
+  (world `cell:` section: cameras, range, microphones, speakers) is
+  `cell.<device>`, held by a joint-less robot `RoboticCell::getDevices()`
+  that is not in `robots()`.
+- A factory (`x.factory.yaml`, `Package/Factory.hpp`) runs several cells (one
+  scenario each, own physics) on one clock, joined by buffers. It writes
+  `(memory parts_waiting)` / `(memory output_room)` in each cell's beliefs; a
+  cell logic publishes the counters `factory.parts_in` / `factory.parts_out`.
+  The factory never reads the truth of a cell. Not in the simulator.
 - `RobotBackend` (`Hal/`) is the hardware abstraction layer of one robot
   (`attach`, `reset`, `step`, `time`, `getHealth`). It sees a `RobotIo`, a
   non-virtual view on the joint arrays of the robot (names, commands,
@@ -204,7 +234,7 @@ sources. At run time the hosts find the built packages with
 - Nothing C++ crosses the plugin border except through `PluginAPI.hpp`; the
   C table carries the Simulation and the ScenarioLogic as `void*`, so a
   plugin loads only in the RobotIK build that made it (build id checked).
-  Web page (`emmake make RobotIK-Simulator`): no dlopen; a plugin is a
+  Web page (`emmake make robotik-sim`): no dlopen; a plugin is a
   MyMakefile `module`, there object files linked into the page
   (`LINK_INTO`), registered by `ROBOTIK_EXPORT_PLUGIN`
   (`ROBOTIK_PLUGIN_LIBRARY`, `BuiltinPlugins.hpp`), its stage preloaded; no
@@ -269,9 +299,12 @@ instead of marking it ✅.
   `hasX()` answer a bool, `countX()` gives a number of items; an action is
   a verb (`record`, `play`, `jogTool`). One name is one meaning: no getter
   and setter overloads with the same name. A data type used by one class
-  only is nested in it (`CartesianTrajectory::Path`). The older headers still
-  use bare names (`JointSet::position()`, `Sensor::name()`): ROADMAP.md lists the migration;
-  new and changed code follows the rule.
+  only is nested in it (`CartesianTrajectory::Path`). The headers above
+  `Robot/` still use bare names (`RoboticCell::seed()`,
+  `SkillScheduler::name()`): ROADMAP.md lists the migration; new and
+  changed code follows the rule.
+- `friend` declarations go first in the class body, before `public:`, with
+  no `private:` above them and a `//` comment that says why.
 - Order of the public part of a class: types, constants and constructors
   first, then the methods from the most used to the least used (the main
   actions, then the rare ones), then the getters and setters last.

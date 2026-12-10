@@ -6,7 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file Pddl.hpp
-/// Symbols of the planner and what RobotIK reads of a PDDL domain.
+/// Describes the objects, questions and actions used by the planner. It reads
+/// them from a PDDL file, the text format used to describe planning problems.
 ///
 /// The domain file is written in PDDL and solved by the planner. RobotIK
 /// reads the part it needs to build problems and check the plan: types,
@@ -35,9 +36,9 @@ namespace robotik
 /// (closed world) and is not a failure when an effect is checked.
 ///
 /// @code
-/// domain.observe("on_table", [](robotik::RobotContext const& p_context,
+/// domain.observe("on_table", [](robotik::CellContext const& p_context,
 /// robotik::Args p_args) {
-///     auto const* o = p_context.world_model.find(p_args[0]);
+///     auto const* o = p_context.beliefs.find(p_args[0]);
 ///     if (o == nullptr || !o->observed())
 ///         return robotik::Truth::Unknown;
 ///     return robotik::truth(o->position.z < 0.05);

@@ -39,11 +39,12 @@ scenario:
 
 | Key | Value | Default |
 |-----|-------|---------|
-| `places` | Named points of the floor, `name: [x, y]` or `[x, y, z]` (m, world frame). A target may name them | none |
+| `places` | Named points of the floor, `name: [x, y]` or `[x, y, z]` (m, world frame), or `name: { of: entity, at: [x, y] }`: a point that follows an entity, in its frame (x forward, y left), turned by its heading only, such as a spot in front of a robot that moves. Without `at`, the place is where the entity stands, such as a desk whose pose [another simulator](external-simulator.md) gives. A target may name them | none |
 | `variables` | Story variables and their value at the start, `name: number`. Actions `set` and `add` change them; conditions read them with `(story_var name)` | none |
 | `behaviors` | Lists of actions written once, with parameters; an event plays one with `call` ([Behaviors](#-behaviors-written-once)) | none |
+| `actors` | What each actor knows, `id: { knows: { name: value } }`, read as `${knows.name}` in its events ([Actors that know](#-actors-that-know)) | none |
 | `imports` | `x.story.yaml` files of the package, read first: their places, variables and behaviors | none |
-| `events` | The list of events, in the order they are checked at each step | none |
+| `events` | The list of events. Their order in the file changes nothing, except which event takes an actor when two start in the same step ([One step, one instant](#-one-step-one-instant)) | none |
 
 ## 🎬 Events
 
@@ -52,12 +53,13 @@ An event is a list of actions that one actor plays when a condition becomes true
 | Key | Value | Default |
 |-----|-------|---------|
 | `id` | Unique name, without space, `(` or `.`. Conditions name it: `(event_done arrive)` | required |
+| `for_each` | One event per value: `{ slot: [name, host] }` makes two events, `${slot}` replaced in each, the `id` too ([One event per value](#-one-event-per-value)) | none |
 | `actor` | The actor that plays it. Without an actor, the event may only use `wait`, `wait_until`, `set`, `add`, `start`, `stop`, `choose` | none |
 | `start` | The condition that starts it ([conditions](scenario-file.md#-conditions)) | none: it starts at once |
 | `after` | An event or a list of events that must be done (once at least) before it starts | none |
 | `delay` | Seconds between the start and the first action | `0` |
 | `repeat` | How many times it may run: a whole number (1, 2...), or `forever` | `1` |
-| `interrupt` | `true` cancels the event its actor plays, instead of waiting for it | `false` |
+| `interrupt` | `true` cancels the event its actor plays at the end of its `delay`, instead of waiting for it | `false` |
 | `stop_when` | A condition that cancels it while it runs | none |
 | `actions` | The actions, played one after the other ([actions](#-actions)) | required |
 
@@ -71,7 +73,7 @@ When the event ends and `repeat` allows another run, it waits for the next risin
 
 ### 👤 One event per actor
 
-An actor plays one event at a time. When a second event of the same actor starts, it waits until the first one ends (the phase is `pending`). With `interrupt: true`, the second event cancels the first one and starts at once. The first one counts as cancelled: `(event_cancelled e)` becomes true.
+An actor plays one event at a time. When a second event of the same actor starts, it waits until the first one ends (the phase is `pending`). With `interrupt: true`, the second event cancels the first one and starts at once. The first one counts as cancelled: `(event_cancelled e)` becomes true. When the second event has a `delay`, the first one goes on during the delay and is cancelled when the delay ends: "keep on following for 5 s, then stop" is `delay: 5` and `interrupt: true`.
 
 To make an actor do two things at once (walk and talk), put them in one event with [`parallel`](#-several-actions-at-once).
 
@@ -84,6 +86,18 @@ To make an actor do two things at once (walk and talk), put them in one event wi
 | Cancelled | `stop_when` became true, another event used `stop`, or an event with `interrupt` took the actor | `(event_cancelled e)` |
 
 A failed event does not stop the run. If a failure must fail the test, write an assertion: `{ condition: (not (event_failed man_queues)), phase: always }`.
+
+### 🕐 One step, one instant
+
+At each step, the story does three things in this order:
+
+1. It decides which events start. Every condition (`start`, `after`) reads the story as it was at the end of the previous step.
+2. It settles who takes an actor. When several events of one actor start in the same step, an event with `interrupt` comes first, then the order of the file. One event takes an actor per step; the others wait (`pending`).
+3. It plays the actions of the running events.
+
+What an action changes is seen at the next step by the conditions and the queries: an event done, a variable, a sentence, the pose of an actor, a `start` or a `stop` of another event. During a step, `wait_until`, `stop_when` and the `until` of `follow` read the story of the end of the previous step too. So two files that list the same events in another order give the same run. The test `Story.TheOrderOfTheEventsDoesNotChangeTheRun` checks it.
+
+An event reads what it did itself at once: a `walk_to` after a `teleport` starts from the new point, in the same step.
 
 ## 🏃 Actions
 
@@ -124,11 +138,32 @@ For `walk_to`, `run_to` and `follow_path`, a `timeout` passed fails the event. F
 
 | Keyword | Short form | Long form keys | Ends when |
 |---------|------------|----------------|-----------|
-| `say` | the text | `id`, `text`, `to`, `duration` | `duration` passed. Without it: one second for 2.5 words, one second at least |
+| `say` | the text | `id`, `text` (a text, or `{ one_of: [texts] }`), `to`, `duration`, `tells`, `asks` | `duration` passed. Without it: one second for 2.5 words, one second at least |
 | `play` | a clip role | `clip`, `duration` (default 2 s), `loop` | `duration` passed |
 | `expression` | a name | `name`, `weight` in [0, 1] (default 1), `duration` | At once. The face keeps the expression for `duration`, or until the next one when there is no `duration` |
 
+With `text: { one_of: [...] }`, the event draws one sentence each time the action plays, from its own random stream: the same seed gives the same sentence ([Seeds](#-seeds)).
+
 `say` records an **utterance**: who said it, its `id`, the text, whom it was said to, and when. Without an `id`, the id is `<event>_<number of the action>`. While it speaks, the actor plays its `talk` clip and turns to `to`. A view writes the text above the head. `(said woman hello)` is true from the start of the sentence. A robot with a `microphone` hears it when the sentence ends; a robot with a `speaker` adds its own sentences to the same list, so `(said robot hello)` can start an event ([Perceiving people](../concepts/09-perceiving-people.md#-hear-a-perfect-transcript-first)).
+
+### 🗣 What a sentence means
+
+The words of a sentence change from one run to the next ("I am Alice", "My name is Alice Dupont"); what they mean does not. A `say` can write its meaning beside its words. `tells` gives a value per **slot**, and `asks` gives the slots it asks for:
+
+```yaml
+- say: { id: hello, to: robot,
+         text: "Hello, I am Alice Dupont. I come to see Ms Martin.",
+         tells: { name: Alice Dupont, host: Ms Martin } }
+- id: tell_time              # an event that answers the question of the robot
+  actor: woman
+  start: (asked robot time)
+  actions:
+    - say: { text: "At ten.", to: robot, tells: { time: "10:00" } }
+```
+
+A slot is a word of the scenario (`name`, `host`, `time`): the core does not know any. `(told woman time)` and `(asked robot time)` read the meaning, whatever the words. The robot gives the meaning of its own sentences in C++ (`Speaker::Sentence::tells` and `asks`).
+
+The scenario chooses what the microphone of the robot gives ([hearing](scenario-file.md#-hearing)): the words only, or the words and their meaning.
 
 A **clip role** names a clip of the model: `play: wave` plays the clip that the `clips:` map of the actor gives for `wave`, or the clip named `wave` when the map has no entry. The story itself chooses the roles `idle`, `walk`, `run` and `talk`. A clip that the model does not have is written once in the terminal, and the actor plays nothing.
 
@@ -142,11 +177,11 @@ An `expression` needs a model with morph targets. The renderer does not read the
 | `hide` | `true` or `false` | The opposite of `show` |
 | `set` | `{ variable: number }` | Gives a value to a declared variable |
 | `add` | `{ variable: number }` | Adds a number (negative to subtract) to a declared variable |
-| `start` | an event or a list | Starts waiting events now, without their `start` condition and without `after`. Their actor must still be free |
-| `stop` | an event or a list | Cancels running or pending events, and disarms waiting ones |
+| `start` | an event or a list | Starts waiting events at the next step, without their `start` condition and without `after`. Their actor must still be free |
+| `stop` | an event or a list | Cancels running or pending events, and disarms waiting ones, at the end of the step: they play this step. An event that stops itself stops at once |
 | `choose` | a list of `{ weight, actions }` | Draws one branch from the seed, with a chance in proportion to its `weight` (default 1), and plays its actions |
 
-Every action of this table ends at once, and the next action starts in the same step.
+Every action of this table ends at once, and the next action of the event starts in the same step.
 
 ### 🔀 Several actions at once
 
@@ -205,7 +240,9 @@ p_mission.addStoryAction(
 | `keyword` | The YAML keyword. It cannot be a built-in keyword, nor be added twice |
 | `needs_actor` | `true` when the event must have an `actor:` |
 | `check` | Reads the value under the keyword at load, and returns a message when it is wrong. Optional |
-| `play` | Called at each step of the action. It gets the cell (the truth, the entities, the physics, as `simulate`), the value under the keyword, the actor (empty for an event of the world), the time since the action began and `first`. It answers `Busy`, `Done` or `Failed` (the event fails) |
+| `play` | Called at each step of the action. It gets the world of the story (`StoryWorld`: the time, the poses, the actors), the value under the keyword, the actor (empty for an event of the world), the time since the action began and `first`. It answers `Busy`, `Done` or `Failed` (the event fails) |
+
+An action that needs more of the mission (its cell, its physics) keeps a reference to it in `setup`.
 
 A keyword is checked when the mission is built, after `setup`: a keyword that no logic added is a load error, as a condition with a typo. The action reads no `timeout` key: compare `elapsed` in `play`.
 
@@ -236,6 +273,52 @@ story:
 - A behavior may call another behavior, but not itself.
 - The call is replaced by the actions when the file is read: the run, the log and the queries see the actions only. A message names both: `action 1 (call ask_at_counter), action 3 (say)`. A behavior is read only when an event calls it.
 
+### 🧑 Actors that know
+
+A visitor written once can play several people. `actors:` gives each actor what it knows; its events and the behaviors they call read it as `${knows.name}`:
+
+```yaml
+story:
+  imports: [ scenarios/hall.story.yaml, scenarios/visitor.story.yaml ]
+  actors:
+    woman:
+      knows:
+        name: Alice Dupont
+        host: "Ms ${input.host}"            # an input of the scenario
+        say_host: [ "I come to see Ms ${input.host}.", "Ms ${input.host}, please." ]
+```
+
+```yaml
+# scenarios/visitor.story.yaml
+story:
+  behaviors:
+    answer:
+      parameters: [ slot ]
+      actions:
+        - say: { id: "tell_${slot}", to: robot, text: { one_of: "${knows.say_${slot}}" },
+                 tells: { "${slot}": "${knows.${slot}}" } }
+```
+
+- A value of `knows` is a text, or any value that a whole `${knows.x}` takes (a list of sentences).
+- `${knows.x}` reads what the actor of the event knows. In an event without actor, or for a name the actor does not know, it is a load error that lists what the actor knows.
+- A name inside a name is replaced first: `${knows.say_${slot}}` becomes `${knows.say_host}`, then its value. A key of a map is replaced too (`"${slot}": ...`).
+- The values are replaced when the file is read; story variables stay numbers.
+
+### 🔁 One event per value
+
+An event with `for_each` stands for one event per value, written once:
+
+```yaml
+- id: "answer_${slot}"               # answer_name, answer_host, answer_time
+  for_each: { slot: [name, host, time] }
+  actor: woman
+  start: (asked robot ${slot})
+  actions:
+    - call: { behavior: answer, args: { slot: "${slot}" } }
+```
+
+The events are made when the file is read: the run, the log and the queries see `answer_name`, `answer_host` and `answer_time`. With several names, there is one event per combination of their values. Two events with the same id are a load error: put `${name}` in the id. An [assertion](scenario-file.md#-one-assertion-for-several-values) takes `for_each` too.
+
 ### 📥 Imports
 
 `imports:` reads `x.story.yaml` files of the package before the story. Such a file has a `story:` section with `places`, `variables` and `behaviors`, and no events: what several scenarios of a place share. Reception does it with `scenarios/hall.story.yaml`:
@@ -261,6 +344,8 @@ Conditions of the story, `stop_when` and the assertions may ask these queries. T
 | `(event_count e)` | How many times `e` played all its actions |
 | `(story_var name)` | The value of a story variable |
 | `(said who id)` | 1 when the entity `who` said the sentence `id` |
+| `(told who slot)` | 1 when the entity `who` said a sentence that tells `slot` ([What a sentence means](#-what-a-sentence-means)) |
+| `(asked who slot)` | 1 when the entity `who` said a sentence that asks for `slot` |
 | `(speaking a)` | 1 while the actor `a` speaks |
 | `(shown a)` | 1 while the actor `a` is in the world |
 | `(actor_speed a)` | The speed of the actor `a` now (m/s) |
@@ -276,7 +361,7 @@ The same seed gives the same story, step for step. The seed draws the times of `
 
 ## 📋 What the run reports
 
-`RobotIK-Headless --trace` prints the log of the story before the verdicts. The JSON report (`--report`) has it as a `story` list.
+`robotik-run --trace` prints the log of the story before the verdicts. The JSON report (`--report`) has it as a `story` list.
 
 ```text
   story  1.00 s arrive: started
@@ -314,6 +399,22 @@ Every error names the event and the action, as in `story, event 'a', action 1 (j
 | `this action needs the 'actor:' of the event` | A move, a `say` or a `play` in an event without actor |
 | `variable 'x' is not declared in story.variables` | `set` or `add` on an unknown variable |
 | `story, event 'a', start: ...` | The condition does not compile (unknown metric, query or entity) |
+
+## 🔌 Play a story in another program
+
+The `Mission` plays the story of its scenario on its own world. Another program, for example a bridge to another simulator, plays the same story without a mission: it implements `StoryWorld` ([StoryWorld.hpp](../../include/RobotIK/Mission/Story/StoryWorld.hpp)) and calls `Story::reset` once, then `Story::step` at each step.
+
+| Method of `StoryWorld` | What the story asks |
+|------------------------|---------------------|
+| `getTime` | The time of the world now |
+| `getMetrics` | The values the conditions read at this step |
+| `requirePose` | Where an actor, a robot or an object is |
+| `placeActor` | Move an actor to a point, with a heading |
+| `animateActor`, `showSpeech`, `setExpression`, `setShown` | Show the clip, the sentence, the face, the presence of an actor. Optional: they do nothing by default |
+
+The program compiles the conditions of the story with its own vocabulary (the `p_compile` argument of the `Story` constructor); `storyQueries` ([StoryQueries.hpp](../../include/RobotIK/Mission/Story/StoryQueries.hpp)) gives it the queries of this page. To tell the robot's sentences to the story, it calls `Story::addUtterance`.
+
+A program in another language, or built with another compiler, plays the whole scenario with RobotIK over a TCP port: [Another simulator](external-simulator.md).
 
 ## 🚧 Limits
 

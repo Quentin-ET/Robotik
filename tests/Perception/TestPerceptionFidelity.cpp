@@ -18,6 +18,7 @@
 
 #include <string>
 
+// -----------------------------------------------------------------------------
 /// The pick-and-place scenario with some values changed before it is read.
 static robotik::Scenario
 pickAndPlace(char const* p_file,
@@ -31,6 +32,7 @@ pickAndPlace(char const* p_file,
     return robotik::readScenario(source, testAssets()).take();
 }
 
+// -----------------------------------------------------------------------------
 /// Steps until the run ends or @p_limit seconds.
 static void runFor(robotik::Simulation& p_simulation, double p_limit)
 {
@@ -68,13 +70,13 @@ TEST(PerceptionFidelity, EachObjectSaysWhereItsBeliefComesFrom)
               { "scenario.perception.overrides.box", "sensed" } }),
         &logic));
     robotik::Simulation& simulation = opened.simulation();
-    EXPECT_EQ(simulation.mission().perceptionOf("red_cube"), robotik::PerceptionFidelity::Truth);
-    EXPECT_EQ(simulation.mission().perceptionOf("box"), robotik::PerceptionFidelity::Sensed);
+    EXPECT_EQ(robotik::perceptionOf(simulation.mission(), "red_cube"), robotik::PerceptionFidelity::Truth);
+    EXPECT_EQ(robotik::perceptionOf(simulation.mission(), "box"), robotik::PerceptionFidelity::Sensed);
     simulation.step(robotik::Seconds(0.01));
-    robotik::WorldObject const* cube = simulation.mission().worldModel().find("red_cube");
+    robotik::WorldObject const* cube = simulation.mission().getBeliefs().find("red_cube");
     ASSERT_NE(cube, nullptr);
     EXPECT_EQ(cube->source, robotik::BeliefSource::Truth);
-    EXPECT_EQ(simulation.mission().worldModel().find("box")->source, robotik::BeliefSource::Prior);
+    EXPECT_EQ(simulation.mission().getBeliefs().find("box")->source, robotik::BeliefSource::Prior);
 
     // The report says it: a mocked perception is never hidden.
     runFor(simulation, 1.0);
@@ -100,7 +102,7 @@ TEST(PerceptionFidelity, NoisyTruthCanMissAnObject)
     {
         simulation.step(robotik::Seconds(0.01));
     }
-    EXPECT_FALSE(observed(*simulation.mission().worldModel().find("red_cube")));
+    EXPECT_FALSE(observed(*simulation.mission().getBeliefs().find("red_cube")));
 }
 
 // ----------------------------------------------------------------------------

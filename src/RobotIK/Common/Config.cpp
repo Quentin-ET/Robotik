@@ -14,10 +14,12 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// Copies a YAML node into the config tree the scenario keeps.
 static ConfigNode copy(bt::YamlNode const& p_node)
 {
@@ -50,6 +52,7 @@ static ConfigNode copy(bt::YamlNode const& p_node)
     return ConfigNode(std::move(text));
 }
 
+// -----------------------------------------------------------------------------
 /// Empty node returned when a queried key is missing.
 static ConfigNode const& nullNode()
 {
@@ -57,6 +60,7 @@ static ConfigNode const& nullNode()
     return empty;
 }
 
+// -----------------------------------------------------------------------------
 /// Parses a sequence index, or nothing when the text is not one.
 static std::optional<std::size_t> index(std::string_view p_text)
 {
@@ -70,6 +74,7 @@ static std::optional<std::size_t> index(std::string_view p_text)
     return value;
 }
 
+// -----------------------------------------------------------------------------
 Result<ConfigNode> ConfigNode::load(std::filesystem::path const& p_path)
 {
     auto parsed = bt::YamlDocument::parseFile(p_path.string());
@@ -80,6 +85,7 @@ Result<ConfigNode> ConfigNode::load(std::filesystem::path const& p_path)
     return copy(parsed.getValue().root());
 }
 
+// -----------------------------------------------------------------------------
 Result<ConfigNode> ConfigNode::parse(std::string const& p_text)
 {
     auto parsed = bt::YamlDocument::parseText(p_text);
@@ -90,11 +96,13 @@ Result<ConfigNode> ConfigNode::parse(std::string const& p_text)
     return copy(parsed.getValue().root());
 }
 
+// -----------------------------------------------------------------------------
 bool ConfigNode::has(std::string_view p_key) const
 {
     return !at(p_key).isNull();
 }
 
+// -----------------------------------------------------------------------------
 ConfigNode const& ConfigNode::at(std::string_view p_key) const
 {
     for (auto const& [key, value] : m_entries)
@@ -107,6 +115,7 @@ ConfigNode const& ConfigNode::at(std::string_view p_key) const
     return nullNode();
 }
 
+// -----------------------------------------------------------------------------
 Result<void>
 ConfigNode::checkKeys(std::initializer_list<std::string_view> p_keys,
                       std::string_view p_where) const
@@ -139,6 +148,7 @@ ConfigNode::checkKeys(std::initializer_list<std::string_view> p_keys,
     return success();
 }
 
+// -----------------------------------------------------------------------------
 ConfigNode const& ConfigNode::item(std::string_view p_id) const
 {
     for (ConfigNode const& item : m_items)
@@ -156,6 +166,7 @@ ConfigNode const& ConfigNode::item(std::string_view p_id) const
     return nullNode();
 }
 
+// -----------------------------------------------------------------------------
 std::string ConfigNode::text(std::string_view p_key,
                              std::string_view p_default) const
 {
@@ -163,6 +174,7 @@ std::string ConfigNode::text(std::string_view p_key,
     return value.isScalar() ? value.scalar() : std::string(p_default);
 }
 
+// -----------------------------------------------------------------------------
 std::optional<double> ConfigNode::asNumber() const
 {
     if (!isScalar())
@@ -182,6 +194,7 @@ std::optional<double> ConfigNode::asNumber() const
     return value;
 }
 
+// -----------------------------------------------------------------------------
 Result<double> ConfigNode::number(std::string_view p_key,
                                   double p_default) const
 {
@@ -199,6 +212,7 @@ Result<double> ConfigNode::number(std::string_view p_key,
     return *parsed;
 }
 
+// -----------------------------------------------------------------------------
 Result<std::uint32_t> ConfigNode::count(std::string_view p_key,
                                         std::uint32_t p_default) const
 {
@@ -218,6 +232,7 @@ Result<std::uint32_t> ConfigNode::count(std::string_view p_key,
     return static_cast<std::uint32_t>(*parsed);
 }
 
+// -----------------------------------------------------------------------------
 Result<bool> ConfigNode::flag(std::string_view p_key, bool p_default) const
 {
     ConfigNode const& value = at(p_key);
@@ -238,6 +253,7 @@ Result<bool> ConfigNode::flag(std::string_view p_key, bool p_default) const
                    "'");
 }
 
+// -----------------------------------------------------------------------------
 Result<Vector3> ConfigNode::vector3(std::string_view p_key,
                                     Vector3 p_default) const
 {
@@ -262,6 +278,7 @@ Result<Vector3> ConfigNode::vector3(std::string_view p_key,
     return Vector3{ *x, *y, *z };
 }
 
+// -----------------------------------------------------------------------------
 Result<std::array<double, 2>> ConfigNode::range(std::string_view p_key) const
 {
     ConfigNode const& value = at(p_key);
@@ -283,6 +300,7 @@ Result<std::array<double, 2>> ConfigNode::range(std::string_view p_key) const
     return std::array<double, 2>{ *low, *high };
 }
 
+// -----------------------------------------------------------------------------
 std::vector<std::string> ConfigNode::strings(std::string_view p_key) const
 {
     ConfigNode const& value = at(p_key);
@@ -301,6 +319,7 @@ std::vector<std::string> ConfigNode::strings(std::string_view p_key) const
     return result;
 }
 
+// -----------------------------------------------------------------------------
 Result<Pose> ConfigNode::pose(std::string_view p_key) const
 {
     ConfigNode const& value = at(p_key);
@@ -313,6 +332,7 @@ Result<Pose> ConfigNode::pose(std::string_view p_key) const
     return value.asPose();
 }
 
+// -----------------------------------------------------------------------------
 Result<Pose> ConfigNode::asPose() const
 {
     Pose pose{ Vector3::ZERO, Quaternion{} };
@@ -332,7 +352,7 @@ Result<Pose> ConfigNode::asPose() const
                 q[i] = quaternion.items()[i].asNumber();
             }
         }
-        if (std::ranges::any_of(q, [](auto const& p_v) { return !p_v; }))
+        if (std::ranges::any_of(q, [](auto const& p_v) noexcept { return !p_v; }))
         {
             return failure("'quaternion' must be [w, x, y, z]");
         }
@@ -346,6 +366,7 @@ Result<Pose> ConfigNode::asPose() const
     return pose;
 }
 
+// -----------------------------------------------------------------------------
 ConfigNode* ConfigNode::child(std::string_view p_segment)
 {
     if (m_kind == Kind::Map || m_kind == Kind::Null)
@@ -378,6 +399,7 @@ ConfigNode* ConfigNode::child(std::string_view p_segment)
     return nullptr;
 }
 
+// -----------------------------------------------------------------------------
 Result<void> ConfigNode::set(std::string_view p_path, ConfigNode p_value)
 {
     ConfigNode* node = this;
@@ -400,12 +422,14 @@ Result<void> ConfigNode::set(std::string_view p_path, ConfigNode p_value)
     return success();
 }
 
+// -----------------------------------------------------------------------------
 void ConfigNode::push(ConfigNode p_value)
 {
     m_kind = Kind::Sequence;
     m_items.push_back(std::move(p_value));
 }
 
+// -----------------------------------------------------------------------------
 void ConfigNode::put(std::string p_key, ConfigNode p_value)
 {
     m_kind = Kind::Map;
@@ -418,6 +442,167 @@ void ConfigNode::put(std::string p_key, ConfigNode p_value)
         }
     }
     m_entries.emplace_back(std::move(p_key), std::move(p_value));
+}
+
+// -----------------------------------------------------------------------------
+Result<ConfigNode> substitute(
+    ConfigNode const& p_node,
+    std::function<Result<std::optional<ConfigNode>>(std::string_view)> const&
+        p_lookup)
+{
+    if (p_node.isMap())
+    {
+        ConfigNode copy;
+        for (auto const& [key, value] : p_node.entries())
+        {
+            // A key may name a value too: tells: { "${slot}": ... }.
+            ConfigNode name;
+            ROBOTIK_TRY_ASSIGN(name, substitute(ConfigNode(key), p_lookup));
+            if (!name.isScalar())
+            {
+                return failure("the key '" + key +
+                               "' must stay a text or a number");
+            }
+            ConfigNode inner;
+            ROBOTIK_TRY_ASSIGN(inner, substitute(value, p_lookup));
+            copy.put(name.scalar(), std::move(inner));
+        }
+        return copy;
+    }
+    if (p_node.isSequence())
+    {
+        ConfigNode copy;
+        for (ConfigNode const& item : p_node.items())
+        {
+            ConfigNode inner;
+            ROBOTIK_TRY_ASSIGN(inner, substitute(item, p_lookup));
+            copy.push(std::move(inner));
+        }
+        return copy;
+    }
+    if (!p_node.isScalar() || p_node.scalar().find("${") == std::string::npos)
+    {
+        return p_node;
+    }
+    std::string text = p_node.scalar();
+    std::string result;
+    std::size_t at = 0U;
+    while (at < text.size())
+    {
+        std::size_t const first = text.find("${", at);
+        if (first == std::string::npos)
+        {
+            result += text.substr(at);
+            break;
+        }
+        std::size_t const close = text.find('}', first);
+        if (close == std::string::npos)
+        {
+            return failure("'${' without '}' in '" + text + "'");
+        }
+        // The innermost name first: ${knows.${slot}}.
+        std::size_t const open = text.rfind("${", close);
+        std::string const name = text.substr(open + 2U, close - open - 2U);
+        std::optional<ConfigNode> value;
+        ROBOTIK_TRY_ASSIGN(value, p_lookup(name));
+        if (!value)
+        {
+            // Not ours: kept for another reader.
+            result += text.substr(at, close + 1U - at);
+            at = close + 1U;
+            continue;
+        }
+        if (open != first)
+        {
+            // A name inside a name: replace it in the text, and read the
+            // outer name again.
+            if (!value->isScalar())
+            {
+                return failure("'${" + name +
+                               "}' is inside a name: its value must be a "
+                               "text or a number");
+            }
+            text = text.substr(0U, open) + value->scalar() +
+                   text.substr(close + 1U);
+            continue;
+        }
+        if (open == 0U && close + 1U == text.size())
+        {
+            return *value; // the whole value, of any shape
+        }
+        if (!value->isScalar())
+        {
+            return failure("'${" + name +
+                           "}' is inside a text: its value must be a text "
+                           "or a number");
+        }
+        result += text.substr(at, open - at) + value->scalar();
+        at = close + 1U;
+    }
+    return ConfigNode(result);
+}
+
+// -----------------------------------------------------------------------------
+Result<std::vector<ConfigNode>> expandForEach(ConfigNode const& p_entry)
+{
+    if (!p_entry.isMap() || !p_entry.has("for_each"))
+    {
+        return std::vector<ConfigNode>{ p_entry };
+    }
+    ConfigNode const& names = p_entry.at("for_each");
+    if (!names.isMap() || names.entries().empty())
+    {
+        return failure("for_each takes a map: { name: [values] }");
+    }
+    ConfigNode body;
+    for (auto const& [key, value] : p_entry.entries())
+    {
+        if (key != "for_each")
+        {
+            body.put(key, value);
+        }
+    }
+    // One map of values per combination, the last name changing first.
+    std::vector<std::map<std::string, ConfigNode, std::less<>>> combinations(
+        1U);
+    for (auto const& [name, values] : names.entries())
+    {
+        if (!values.isSequence() || values.items().empty())
+        {
+            return failure("for_each." + name + " takes a list of values");
+        }
+        std::vector<std::map<std::string, ConfigNode, std::less<>>> next;
+        for (auto const& combination : combinations)
+        {
+            for (ConfigNode const& value : values.items())
+            {
+                auto more = combination;
+                more.emplace(name, value);
+                next.push_back(std::move(more));
+            }
+        }
+        combinations = std::move(next);
+    }
+    std::vector<ConfigNode> entries;
+    for (auto const& combination : combinations)
+    {
+        ConfigNode entry;
+        ROBOTIK_TRY_ASSIGN(
+            entry,
+            substitute(body,
+                       [&combination](std::string_view p_name)
+                           -> Result<std::optional<ConfigNode>>
+                       {
+                           auto const found = combination.find(p_name);
+                           if (found == combination.end())
+                           {
+                               return std::optional<ConfigNode>();
+                           }
+                           return std::optional<ConfigNode>(found->second);
+                       }));
+        entries.push_back(std::move(entry));
+    }
+    return entries;
 }
 
 } // namespace robotik

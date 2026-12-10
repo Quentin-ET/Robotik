@@ -2,12 +2,12 @@
 
 [⏫ API reference](README.md)
 
-Headers: `RobotIK/Autonomy/Perception/Detector.hpp`, `Detection.hpp`, `WorldModel.hpp`, `RobotIK/Robot/Sensors/Camera.hpp`.
+Headers: `RobotIK/Autonomy/Perception/CameraDetector.hpp`, `Detection.hpp`, `Beliefs.hpp`, `RobotIK/Robot/Sensors/Camera.hpp`.
 
 **Write a detector:**
 
 ```cpp
-class RedBlobDetector final: public robotik::Detector
+class RedBlobDetector final: public robotik::CameraDetector
 {
 public:
     void detect(robotik::CameraFrame const& p_frame, robotik::Detections& p_out) override
@@ -28,9 +28,9 @@ p_mission.perception().add<RedBlobDetector>();
 
 `Detection`: `label`, `id` (fiducial id or -1), `confidence`, `box` (pixels), `center` (pixels), `position` (optional, optical frame), `pose` (optional).
 
-**Read beliefs** (in a skill, through `p_context.world_model`):
+**Read beliefs** (in a skill, through `p_context.beliefs`):
 
-| `WorldModel` | Does |
+| `Beliefs` | Does |
 |--------------|------|
 | `find(name)` | `WorldObject*` or null |
 | `objects()` | All beliefs |
@@ -39,4 +39,8 @@ p_mission.perception().add<RedBlobDetector>();
 
 `WorldObject`: `name`, `position`, `size`, `confidence`, `seen` (time), `observations`, `observed()`, `top()`.
 
-Other sensors (`RobotIK/Robot/Sensors/`): `Imu`, `RangeScanner`, `ForceTorqueSensor`. All derive from `Sensor` (`name()`, `frequency()`, `samples()`, `stamp()`), and their readings derive from `Measurement` (time stamp, frame, sequence, validity). A skill reads them through `Robot::getSensors()`, read only; the runtime adds them (`RobotRuntime::addSensor`) and sets their image source and noise seed.
+Other sensors (`RobotIK/Robot/Sensors/`): `Imu`, `RangeScanner`, `ForceTorqueSensor`. All derive from `Sensor` (`getName()`, `getFrequency()`, `countSamples()`, `getStamp()`), and their readings derive from `Measurement` (time stamp, frame, sequence, validity). A skill reads them through `Robot::getSensors()`, read only; the runtime adds them (`RobotRuntime::addSensor`) and sets their image source and noise seed.
+
+Sensor rates use `Frequency`. Each `NoiseModel<Quantity>` carries the unit
+of its channel: acceleration, angular velocity, force, torque or length.
+Lidar distances use `Lengthf`, which keeps the float precision of the buffer.

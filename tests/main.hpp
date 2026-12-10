@@ -17,6 +17,7 @@
 #include "RobotIK/Robot/Assets/AssetResolver.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string_view>
 
 using namespace ::testing;
@@ -57,5 +58,16 @@ inline robotik::AssetResolver const& testAssets()
 /// File of the model @p_id of the repository packs.
 inline std::filesystem::path assetFile(std::string_view p_id)
 {
-    return testAssets().model(p_id).take();
+    return testAssets().resolveModel(p_id).take();
+}
+
+/// Value of a metric or a query, read in condition notation on a
+/// simulation (@c "(on canvas easel)"); nothing when it has no value or does
+/// not compile. A test shortcut: C++ code asks @c requireQuery(name, args).
+template <class Simulation>
+std::optional<double> query(Simulation const& p_simulation,
+                            std::string_view p_term)
+{
+    auto const result = p_simulation.evaluate(p_term);
+    return result.known ? std::optional<double>(result.value) : std::nullopt;
 }

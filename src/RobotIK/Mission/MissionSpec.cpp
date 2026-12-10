@@ -16,6 +16,53 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
+ConditionQuery inputQuery(InputValues const& p_inputs)
+{
+    InputValues const* inputs = &p_inputs;
+    return ConditionQuery{
+        "input",
+        1U,
+        2U,
+        [inputs](
+            std::vector<std::string> const& p_args) -> std::optional<double>
+        {
+            auto const found = inputs->find(p_args[0]);
+            if (found == inputs->end())
+            {
+                std::string known;
+                for (auto const& [name, value] : *inputs)
+                {
+                    known += (known.empty() ? "" : ", ") + name;
+                }
+                throw std::invalid_argument(
+                    "the scenario has no input '" + p_args[0] + "' (known: " +
+                    (known.empty() ? std::string("none") : known) + ")");
+            }
+            InputValue const& input = found->second;
+            if (p_args.size() == 2U)
+            {
+                if (std::ranges::find(input.choices, p_args[1]) ==
+                    input.choices.end())
+                {
+                    throw std::invalid_argument(
+                        "input '" + p_args[0] + "' cannot be '" + p_args[1] +
+                        "': it is no value of its one_of");
+                }
+                return input.text == p_args[1] ? 1.0 : 0.0;
+            }
+            if (!input.number)
+            {
+                throw std::invalid_argument("input '" + p_args[0] +
+                                            "' is a text: write (input " +
+                                            p_args[0] + " value)");
+            }
+            return *input.number;
+        }
+    };
+}
+
+// -----------------------------------------------------------------------------
 /// A description error prefixed with the place it was found.
 static Failure fail(std::string const& p_where, std::string const& p_what)
 {
@@ -64,6 +111,7 @@ static std::set<std::string, std::less<>> forcedEvents(StorySpec const& p_story)
     return forced;
 }
 
+// -----------------------------------------------------------------------------
 /// Follows the @c after links from @p_path.back(); true when they come back
 /// to @p_path.front(). An event in @p_forced breaks the loop: a @c start
 /// action may start it without its @c after.
@@ -98,6 +146,7 @@ static bool loopsBack(StorySpec const& p_story,
     return false;
 }
 
+// -----------------------------------------------------------------------------
 /// A loop of @c after links through @p_event, that nothing can start
 /// ("a -> b -> a"), or nothing. Such events wait for each other forever.
 static std::optional<std::string> afterLoop(StorySpec const& p_story, StoryEvent const& p_event)
@@ -117,11 +166,19 @@ static std::optional<std::string> afterLoop(StorySpec const& p_story, StoryEvent
     return text;
 }
 
+// -----------------------------------------------------------------------------
 /// The story names events, actors and targets that exist.
 static Result<void> validateStory(CellDesc const& p_cell, MissionSpec const& p_mission)
 {
     StorySpec const& story = p_mission.story;
     CellDesc const& world = p_cell;
+    for (auto const& [name, place] : story.places)
+    {
+        if (!place.of.empty() && findEntity(world, place.of) == nullptr)
+        {
+            return failure("story, place '" + name + "': 'of: " + place.of + "' is no entity of the world");
+        }
+    }
     std::map<std::string, int, std::less<>> ids;
     for (StoryEvent const& event : story.events)
     {
@@ -213,6 +270,7 @@ static Result<void> validateStory(CellDesc const& p_cell, MissionSpec const& p_m
     return success();
 }
 
+// -----------------------------------------------------------------------------
 Result<void> validate(CellDesc const& p_cell, MissionSpec const& p_mission)
 {
     ROBOTIK_TRY(validate(p_cell));

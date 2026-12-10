@@ -18,6 +18,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// Escapes a string as a JSON string.
 static std::string quoted(std::string_view p_text)
 {
@@ -33,6 +34,7 @@ static std::string quoted(std::string_view p_text)
     return result + "\"";
 }
 
+// -----------------------------------------------------------------------------
 /// Prints a finite number at full precision, or null.
 static std::string number(double p_value)
 {
@@ -45,6 +47,7 @@ static std::string number(double p_value)
     return stream.str();
 }
 
+// -----------------------------------------------------------------------------
 /// Writes one observation or action space as a JSON array.
 static void writeSpace(std::ostream& p_out, Space const& p_space)
 {
@@ -63,17 +66,20 @@ static void writeSpace(std::ostream& p_out, Space const& p_space)
     p_out << ']';
 }
 
+// -----------------------------------------------------------------------------
 void writeEpisodeLog(EpisodeLog const& p_log,
                      std::ostream& p_out,
                      std::span<Episode const> p_episodes)
 {
     p_out << "{\n  \"robotik\": { \"version\": "
           << quoted(generated::robotik_core::version::full)
-          << ", \"commit\": " << quoted(generated::robotik_core::git::sha1) << " },\n"
+          << ", \"commit\": " << quoted(generated::robotik_core::git::sha1)
+          << " },\n"
           << "  \"scenario\": " << quoted(p_log.scenario) << ",\n"
           << "  \"policy\": " << quoted(p_log.policy) << ",\n"
           << "  \"master_seed\": " << p_log.master_seed << ",\n"
-          << "  \"control_period\": " << number(p_log.control_period) << ",\n"
+          << "  \"control_period\": " << number(p_log.control_period.value())
+          << ",\n"
           << "  \"max_steps\": " << p_log.max_steps << ",\n"
           << "  \"observation\": ";
     writeSpace(p_out, p_log.observation);

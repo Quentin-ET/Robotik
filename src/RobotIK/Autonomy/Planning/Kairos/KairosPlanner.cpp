@@ -17,6 +17,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// One line per diagnostic, with the source line under it.
 static std::string
 describe(std::vector<kairos::Diagnostic> const& p_diagnostics,
@@ -38,11 +39,12 @@ class KairosPlanner final: public PlanningEngine
 {
 public:
 
+    // -----------------------------------------------------------------------------
     std::string load(std::string const& p_domain,
-                     std::string const& p_file) override
+                     std::filesystem::path const& p_file) override
     {
         m_domain.reset();
-        auto parsed = kairos::parse_domain(p_domain, p_file);
+        auto parsed = kairos::parse_domain(p_domain, p_file.string());
         if (!parsed)
         {
             std::string const text = describe(parsed.diagnostics(), p_domain);
@@ -52,6 +54,7 @@ public:
         return {};
     }
 
+    // -----------------------------------------------------------------------------
     PlanningResult solve(std::string const& p_problem,
                          PlanningOptions const& p_options) override
     {
@@ -85,7 +88,7 @@ public:
 
         result.diagnostics = describe(solved.diagnostics, p_problem);
         result.expanded = solved.stats.expanded;
-        result.milliseconds = solved.stats.total_ms;
+        result.elapsed = Seconds(solved.stats.total_ms / 1000.0);
         switch (solved.status)
         {
             case kairos::Status::Solved:
@@ -133,6 +136,7 @@ private:
     std::optional<kairos::Domain> m_domain;
 };
 
+// -----------------------------------------------------------------------------
 char const* toString(PlanningResult::Status p_status)
 {
     switch (p_status)
@@ -151,6 +155,7 @@ char const* toString(PlanningResult::Status p_status)
     return "?";
 }
 
+// -----------------------------------------------------------------------------
 std::unique_ptr<PlanningEngine> makeKairosPlanner()
 {
     return std::make_unique<KairosPlanner>();

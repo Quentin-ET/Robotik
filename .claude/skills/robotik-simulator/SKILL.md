@@ -1,11 +1,21 @@
 ---
 name: robotik-simulator
-description: Change the RobotIK simulator interface (src/Simulator/, Dear ImGui): add or move a panel, a workspace layout, a Files tab, a status color, or work toward editing scenarios from the interface. Use for any change under src/Simulator/*.cpp|hpp.
+description: >-
+  Change the RobotIK simulator interface (src/sim/, Dear ImGui): add or move a panel, a workspace layout, a Files tab, a status color, or work toward editing scenarios from the interface. Use for any change under src/sim/*.cpp|hpp.
 ---
 
 # RobotIK simulator (ImGui host)
 
-`src/Simulator/` is a host, not the library: it reads `robotik::Simulation`, it
+## Check the required information
+
+Before making changes, check that the request and the available project sources
+provide all information needed for the task. Read the relevant files first.
+If required information is still missing or ambiguous, ask the user precise
+questions and wait for their answers before making changes that depend on them.
+Do not replace missing information with assumptions. Work that does not depend
+on those answers can continue.
+
+`src/sim/` is a host, not the library: it reads `robotik::Simulation`, it
 never adds robot logic. Everything must also work headless, so a feature the
 operator needs in a run (faults, metrics, verdicts) belongs in the core or in
 scenario YAML, and the simulator only shows or triggers it.
@@ -99,3 +109,20 @@ hooks when you touch the Files panel or the views:
    `*.world.yaml`, see robotik-scenario).
 6. **LLM**: the Planner view keeps the goal on top: a sentence → PDDL goal
    step goes there, before the planner.
+
+## C++ function separators
+
+In `.cpp` files, put `// ` followed by 77 dashes before each named function
+or method definition, above its attached comments. Keep lambdas unchanged.
+After editing C++ sources, run the [separator script](../../../scripts/add_cpp_separators.py)
+on the files you changed, from the repository root:
+
+```bash
+python3 scripts/add_cpp_separators.py path/to/file.cpp
+python3 scripts/add_cpp_separators.py --check path/to/file.cpp
+```
+
+Requires Python 3 and Universal Ctags with JSON support (`universal-ctags`
+on Debian). Directory arguments recurse, excluding `external/` and `build/`.
+The script keeps existing separators and can run again without adding duplicates.
+Review macro-generated definitions manually.

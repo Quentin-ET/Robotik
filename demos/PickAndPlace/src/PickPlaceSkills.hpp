@@ -8,7 +8,7 @@
 /// @file PickPlaceSkills.hpp
 /// Pick-and-place skills with a vacuum gripper.
 ///
-/// Object positions come from the @ref WorldModel (what the robot believes),
+/// Object positions come from the @ref Beliefs (what the robot believes),
 /// never from the simulator.
 #pragma once
 
@@ -55,9 +55,9 @@ private:
 };
 
 // ****************************************************************************
-/// Turns the suction on and waits until the vacuum holds something, then
-/// labels the cup with the object (@c VacuumGripper::label): the vacuum
-/// cannot say what it holds, the program knows what it went to take.
+/// Start suction and wait until the cup reports that it holds something. Then
+/// save the intended object name with @c VacuumGripper::setLabel. The vacuum
+/// sensor detects a hold, but cannot identify the object.
 // ****************************************************************************
 class GraspSkill final: public Skill
 {
@@ -108,7 +108,7 @@ private:
 };
 
 // ****************************************************************************
-/// Waits for a fresh observation of an object in the @ref WorldModel.
+/// Waits for a fresh observation of an object in the @ref Beliefs.
 // ****************************************************************************
 class DetectSkill final: public Skill
 {

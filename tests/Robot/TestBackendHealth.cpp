@@ -22,10 +22,14 @@ class FakeDriver final: public robotik::RobotBackend
 {
 public:
 
+    // -----------------------------------------------------------------------------
     void attach(robotik::RobotIo&) override {}
+    // -----------------------------------------------------------------------------
     void reset(robotik::RobotIo&) override {}
+    // -----------------------------------------------------------------------------
     void step(robotik::RobotIo&, robotik::Seconds) override {}
 
+    // -----------------------------------------------------------------------------
     [[nodiscard]] Health getHealth() const override
     {
         return link ? Health{} : Health{ false, "link lost" };
@@ -39,7 +43,7 @@ TEST(BackendHealth, ALostLinkFailsTheActuatorsUntilItIsBack)
 {
     compages::world::World world;
     robotik::RobotRuntime runtime(
-        world, assetFile("robotik.robots.simple_revolute_robot"));
+        world, repoFile("tests/data/robots/simple_revolute_robot.urdf"));
     runtime.addActuator<robotik::JointGroup>("arm");
     auto owned = std::make_unique<FakeDriver>();
     FakeDriver& driver = *owned;
@@ -51,18 +55,18 @@ TEST(BackendHealth, ALostLinkFailsTheActuatorsUntilItIsBack)
 
     runtime.step(0.01_s);
     EXPECT_TRUE(runtime.getHealth().ok);
-    EXPECT_TRUE(resources.available("arm"));
+    EXPECT_TRUE(resources.isAvailable("arm"));
 
     driver.link = false;
     runtime.step(0.01_s);
     EXPECT_FALSE(runtime.getHealth().ok);
     EXPECT_EQ(runtime.getHealth().why, "link lost");
-    EXPECT_FALSE(resources.available("arm"));
+    EXPECT_FALSE(resources.isAvailable("arm"));
 
     driver.link = true;
     runtime.step(0.01_s);
     EXPECT_TRUE(runtime.getHealth().ok);
-    EXPECT_TRUE(resources.available("arm"));
+    EXPECT_TRUE(resources.isAvailable("arm"));
 }
 
 // ----------------------------------------------------------------------------
@@ -70,7 +74,7 @@ TEST(BackendHealth, AFaultOfTheScenarioStaysAfterTheLinkIsBack)
 {
     compages::world::World world;
     robotik::RobotRuntime runtime(
-        world, assetFile("robotik.robots.simple_revolute_robot"));
+        world, repoFile("tests/data/robots/simple_revolute_robot.urdf"));
     runtime.addActuator<robotik::JointGroup>("arm");
     auto owned = std::make_unique<FakeDriver>();
     FakeDriver& driver = *owned;
@@ -81,5 +85,5 @@ TEST(BackendHealth, AFaultOfTheScenarioStaysAfterTheLinkIsBack)
     runtime.step(0.01_s);
     driver.link = true;
     runtime.step(0.01_s);
-    EXPECT_FALSE(runtime.robot().getResources().available("arm"));
+    EXPECT_FALSE(runtime.robot().getResources().isAvailable("arm"));
 }

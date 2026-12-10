@@ -13,6 +13,13 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
+std::string const& robotIdOf(Robot const& p_robot)
+{
+    return p_robot.getId();
+}
+
+// -----------------------------------------------------------------------------
 /// A serial number never given before in this process (0 is "no robot").
 static std::uint64_t nextSerial()
 {
@@ -20,6 +27,7 @@ static std::uint64_t nextSerial()
     return ++s_last;
 }
 
+// -----------------------------------------------------------------------------
 Robot::Robot(std::filesystem::path const& p_urdf,
              ToolMount const& p_tool,
              std::shared_ptr<ResourceManager> p_resources)
@@ -34,17 +42,20 @@ Robot::Robot(std::filesystem::path const& p_urdf,
 
 Robot::~Robot() = default;
 
+// -----------------------------------------------------------------------------
 Pose Robot::requireFramePose(std::string const& p_frame) const
 {
     return m_kinematics.requireFramePose(p_frame);
 }
 
+// -----------------------------------------------------------------------------
 Pose Robot::requireWorldPose(std::string const& p_frame) const
 {
     return p_frame.empty() ? m_base.pose
                            : m_base.pose * requireFramePose(p_frame);
 }
 
+// -----------------------------------------------------------------------------
 LinkRef Robot::requireLink(std::string const& p_name) const
 {
     if (p_name.empty())
@@ -55,14 +66,16 @@ LinkRef Robot::requireLink(std::string const& p_name) const
     {
         throw std::invalid_argument("Unknown Pinocchio frame: " + p_name);
     }
-    return LinkRef{ m_serial, m_kinematics.frameId(p_name) };
+    return LinkRef{ m_serial, m_kinematics.getFrameId(p_name) };
 }
 
+// -----------------------------------------------------------------------------
 Pose Robot::getWorldPose(LinkRef const& p_link) const
 {
     return poseFrom(m_base, p_link);
 }
 
+// -----------------------------------------------------------------------------
 Pose Robot::poseFrom(BaseState const& p_base, LinkRef const& p_link) const
 {
     if (p_link.m_robot != m_serial)
@@ -74,25 +87,27 @@ Pose Robot::poseFrom(BaseState const& p_base, LinkRef const& p_link) const
     }
     return p_link.m_frame == LinkRef::BASE
                ? p_base.pose
-               : p_base.pose * m_kinematics.framePose(p_link.m_frame);
+               : p_base.pose * m_kinematics.getFramePose(p_link.m_frame);
 }
 
+// -----------------------------------------------------------------------------
 std::vector<double> Robot::jointsOf(std::span<double const> p_q) const
 {
-    std::vector<double> targets(m_joints.size());
-    for (JointId id = 0; id < m_joints.size(); ++id)
+    std::vector<double> targets(m_joints.countJoints());
+    for (JointId id = 0; id < m_joints.countJoints(); ++id)
     {
         int const index = m_model.q_indices[id];
         targets[id] = index >= 0 ? p_q[static_cast<std::size_t>(index)]
-                                 : m_joints.position(id);
+                                 : m_joints.getPosition(id);
     }
     return targets;
 }
 
+// -----------------------------------------------------------------------------
 std::vector<double> Robot::configurationAt(JointPosture const& p_posture,
                                            bool p_strict) const
 {
-    std::span<double const> const measured = m_kinematics.configuration();
+    std::span<double const> const measured = m_kinematics.getConfiguration();
     std::vector<double> q(measured.begin(), measured.end());
     auto set = [&](std::string const& p_name, double p_value)
     {
@@ -122,13 +137,14 @@ std::vector<double> Robot::configurationAt(JointPosture const& p_posture,
     return q;
 }
 
+// -----------------------------------------------------------------------------
 std::optional<std::vector<double>>
 Robot::inverseKinematics(std::string const& p_frame,
                          Pose const& p_target,
                          IkGoal p_goal) const
 {
     auto solution = m_kinematics.solveIK(
-        p_frame, p_target, m_kinematics.configuration(), p_goal);
+        p_frame, p_target, m_kinematics.getConfiguration(), p_goal);
     if (!solution)
     {
         return std::nullopt;
@@ -136,6 +152,7 @@ Robot::inverseKinematics(std::string const& p_frame,
     return jointsOf(*solution);
 }
 
+// -----------------------------------------------------------------------------
 std::optional<std::vector<double>>
 Robot::inverseKinematics(std::string const& p_frame,
                          Pose const& p_target,
@@ -151,6 +168,7 @@ Robot::inverseKinematics(std::string const& p_frame,
     return jointsOf(*solution);
 }
 
+// -----------------------------------------------------------------------------
 Pose Robot::requireFramePose(std::string const& p_frame,
                              JointPosture const& p_posture) const
 {
@@ -158,19 +176,20 @@ Pose Robot::requireFramePose(std::string const& p_frame,
                                          configurationAt(p_posture, true));
 }
 
+// -----------------------------------------------------------------------------
 void Robot::updateKinematics()
 {
-    std::span<double> q = m_kinematics.configuration();
-    std::span<double> v = m_kinematics.velocity();
-    for (JointId id = 0; id < m_joints.size(); ++id)
+    std::span<double> q = m_kinematics.getConfiguration();
+    std::span<double> v = m_kinematics.getVelocity();
+    for (JointId id = 0; id < m_joints.countJoints(); ++id)
     {
         if (int const index = m_model.q_indices[id]; index >= 0)
         {
-            q[static_cast<std::size_t>(index)] = m_joints.position(id);
+            q[static_cast<std::size_t>(index)] = m_joints.getPosition(id);
         }
         if (int const index = m_model.v_indices[id]; index >= 0)
         {
-            v[static_cast<std::size_t>(index)] = m_joints.velocity(id);
+            v[static_cast<std::size_t>(index)] = m_joints.getVelocity(id);
         }
     }
     m_kinematics.updateKinematics();

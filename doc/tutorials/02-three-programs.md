@@ -55,7 +55,7 @@ The first program has one robot, no object and no controller. A [URDF](../refere
 ```cpp
 // Load the robot model, its world and its physics.
 robotik::StandaloneRobot arm = robotik::require(
-    robotik::StandaloneRobot::open(repoFile("data/packs/robotik.robots/robot_6axis.urdf").string()));
+    robotik::StandaloneRobot::open(repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf").string()));
 
 // Find joint2 and set its target to 0.3 radians.
 robotik::JointSet& joints = arm.robot().getJoints();
@@ -67,7 +67,7 @@ for (int i = 0; i < 400; ++i)
 {
     arm.runtime().step(robotik::Seconds(0.01));
 }
-EXPECT_NEAR(joints.position(joint).value(), 0.3, 0.02);
+EXPECT_NEAR(joints.getPosition(joint).value(), 0.3, 0.02);
 ```
 
 `requireRevolute` finds the joint `joint2` in the model and returns a handle. Keep the handle: the next calls use it without a search by name. If the name is wrong, `requireRevolute` throws, because a name written in the code is a mistake of the programmer.
@@ -92,7 +92,7 @@ for (int i = 0; i < 300; ++i)
     opened.step(0.01_s);
 }
 // The physics moved the arm and dropped the cube; no skill ran.
-EXPECT_NEAR(joints.position(joint).value(), 0.3, 0.02);
+EXPECT_NEAR(joints.getPosition(joint).value(), 0.3, 0.02);
 EXPECT_LT(cell.requirePose("cube").position.z, 0.1);
 ```
 
@@ -113,7 +113,7 @@ The third program describes a robot and a cube in C++. An `EntityDesc` is the da
 robotik::EntityDesc arm;
 arm.id = "arm";
 arm.type = robotik::EntityDesc::Type::Robot;
-arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
 
 // Define a 4 cm cube
 robotik::EntityDesc cube;
@@ -136,7 +136,7 @@ robotik::StandaloneMission opened = robotik::require(robotik::StandaloneMission:
 robotik::Mission& mission = opened.mission();
 
 // Register Raise and run it with a ten-second limit.
-auto const raise = mission.skills().add<robotik::MoveJointSkill>({ .name = "Raise" }, "joint2", 0.5);
+auto const raise = mission.skills().add<robotik::MoveJointSkill>({ .name = "Raise" }, "joint2", robotik::Radians(0.5));
 EXPECT_EQ(mission.run(raise, robotik::Seconds(10.0)), robotik::SkillState::Succeeded);
 ```
 
@@ -195,7 +195,7 @@ Each `step` steps the mission and evaluates the assertions. `outcome()` tells wh
 
 The C++ code publishes a number, and the YAML file says what a good number is. To change `(> hello.ticks 100)`, you edit the file and you do not compile again. The Package layer reads the files and judges the run. The Mission layer below it still runs the mission and its skills.
 
-The simulator and RobotIK-Headless step the simulation for you. They load your scenario logic and your files from a plugin: [Your first plugin](04-your-first-plugin.md) shows how.
+The simulator and robotik-run step the simulation for you. They load your scenario logic and your files from a plugin: [Your first plugin](04-your-first-plugin.md) shows how.
 
 ## 🧅 Which layer for your project?
 
@@ -206,7 +206,7 @@ The simulator and RobotIK-Headless step the simulation for you. They load your s
 | A C++ program that chooses the skills of a robot cell | Mission | the cell and mission descriptions, the skills, the order |
 | A mission to test in CI, to show in the simulator, or to use for learning | Package | a plugin: YAML files and a scenario logic |
 
-Most projects use the Package layer, because the hosts (the simulator and RobotIK-Headless) then do the loop, the window and the report for you. The next tutorials use it. The other layers stay available inside a plugin: a scenario logic commands the joints of the Robot layer, and registers skills on the scheduler of the Mission layer.
+Most projects use the Package layer, because the hosts (the simulator and robotik-run) then do the loop, the window and the report for you. The next tutorials use it. The other layers stay available inside a plugin: a scenario logic commands the joints of the Robot layer, and registers skills on the scheduler of the Mission layer.
 
 ## 🔗 Next
 

@@ -16,13 +16,14 @@
 
 using namespace robotik::literals;
 
+// -----------------------------------------------------------------------------
 /// The 6-axis arm and a free cube 1 m above the floor, rigid physics.
 static robotik::CellDesc armAndCube()
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::EntityDesc cube;
     cube.id = "cube";
     cube.type = robotik::EntityDesc::Type::Body;
@@ -50,7 +51,7 @@ TEST(StandaloneCell, RobotsAndObjectsMoveWithoutAJob)
         opened.step(0.01_s);
     }
     // The physics moved the arm and dropped the cube; no skill ran.
-    EXPECT_NEAR(joints.position(joint).value(), 0.3, 0.02);
+    EXPECT_NEAR(joints.getPosition(joint).value(), 0.3, 0.02);
     EXPECT_LT(cell.requirePose("cube").position.z, 0.1);
     EXPECT_NEAR(cell.time().value(), 3.0, 1e-6);
 }
@@ -68,11 +69,14 @@ class InstantDriver final: public robotik::RobotBackend
 {
 public:
 
+    // -----------------------------------------------------------------------------
     void attach(robotik::RobotIo&) override
     {
         ++attached;
     }
+    // -----------------------------------------------------------------------------
     void reset(robotik::RobotIo&) override {}
+    // -----------------------------------------------------------------------------
     void step(robotik::RobotIo& p_robot, robotik::Seconds) override
     {
         for (robotik::JointId id = 0; id < p_robot.countJoints(); ++id)
@@ -94,7 +98,7 @@ TEST(StandaloneRobot, BuildsTheBackendItIsGiven)
     InstantDriver* driver = nullptr;
     robotik::StandaloneRobot arm =
         robotik::require(robotik::StandaloneRobot::open(
-            "robotik.robots.robot_6axis",
+            "robotik.robots.generic.arm6.robot_6axis",
             { .backend =
                   [&driver](std::filesystem::path const&,
                             robotik::ToolMount const&)
@@ -110,5 +114,5 @@ TEST(StandaloneRobot, BuildsTheBackendItIsGiven)
     robotik::Revolute const joint = joints.requireRevolute("joint2");
     joints.moveTo(joint, 0.4_rad);
     arm.step(0.01_s);
-    EXPECT_NEAR(joints.position(joint).value(), 0.4, 1e-9);
+    EXPECT_NEAR(joints.getPosition(joint).value(), 0.4, 1e-9);
 }

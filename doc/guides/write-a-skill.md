@@ -8,7 +8,7 @@ You need to know how a skill works and how a tree runs it ([A skill and a behavi
 
 ## 📖 The words
 
-- A belief is what the robot thinks it knows about an object: its position, its size, the time when it saw it. The beliefs are in `world_model`, in the `RobotContext` that a skill receives. A skill never reads the true position: a real robot does not know it.
+- A belief is what the robot thinks it knows about an object: its position, its size, the time when it saw it. The beliefs are in `beliefs`, in the `RobotContext` that a skill receives. A skill never reads the true position: a real robot does not know it.
 - `observed(object)` is true when the robot saw the object at least once. Before that, the belief is only a guess (a prior).
 - `MoveTCPSkill` moves the work frame of the robot (`tcp` with a tool, `tool0` without) to a pose in the frame of the robot base.
 
@@ -38,7 +38,7 @@ public:
         {
             // The belief, not the truth: where the robot thinks the object is.
             robotik::WorldObject const* object =
-                p_context.world_model.find(m_object);
+                p_context.beliefs.find(m_object);
             if (object == nullptr || !observed(*object))
             {
                 return fail("not_seen", m_object + " not seen");
@@ -47,7 +47,7 @@ public:
             robotik::Robot& robot = p_context.robot;
             robotik::Pose target = robot.requireFramePose(robot.getTool());
             target.position = object->position + robotik::Vector3(0.0, 0.0, 0.10);
-            m_move.goal(target);
+            m_move.setGoal(target);
             m_has_goal = true;
         }
         robotik::Status const status = m_move.tick(p_context, p_dt);
@@ -73,7 +73,7 @@ The first `tick` reads the belief and gives a goal to `m_move`. The next ticks o
 
 With one robot, the beliefs are in the frame of the robot base, like the goal of `MoveTCPSkill`. With several robots, the beliefs are in the world frame ([Several robots](../reference/world-file.md#-several-robots)).
 
-A tick that fails returns `fail(code, words)`. The code is a short name chosen by the plugin (`not_seen`, `grasp_not_confirmed`); the words are for a person. When the run ends, the tree node writes the code in `Touch.failure` on the blackboard, next to `Touch.state` and `Touch.reason`, so that a tree can choose its reaction ([What the tree sees](../concepts/architecture/04-resources.md#-what-the-tree-sees)). The simulator shows the words in the **Why** column of the execution graph, and the planner writes them when it plans again. The `--trace` of RobotIK-Headless prints both:
+A tick that fails returns `fail(code, words)`. The code is a short name chosen by the plugin (`not_seen`, `grasp_not_confirmed`); the words are for a person. When the run ends, the tree node writes the code in `Touch.failure` on the blackboard, next to `Touch.state` and `Touch.reason`, so that a tree can choose its reaction ([What the tree sees](../concepts/architecture/04-resources.md#-what-the-tree-sees)). The simulator shows the words in the **Why** column of the execution graph, and the planner writes them when it plans again. The `--trace` of robotik-run prints both:
 
 ```text
   0.01 s  Detect(red_cube)  FAILED (failed: not_seen)  red_cube not seen by the camera within 2 s  (2.01 s)
@@ -81,7 +81,7 @@ A tick that fails returns `fail(code, words)`. The code is a short name chosen b
 
 The scheduler clears the failure when a new run starts. A run that loses a resource has no failure code: `reason` and the resource say it (`FAILED (resource lost: arm)`).
 
-The includes are `RobotIK/Autonomy/Skills/MotionSkills.hpp`, `RobotIK/Autonomy/Perception/WorldModel.hpp` and `RobotIK/Autonomy/RobotContext.hpp`.
+The includes are `RobotIK/Autonomy/Skills/MotionSkills.hpp`, `RobotIK/Autonomy/Beliefs.hpp` and `RobotIK/Autonomy/Context.hpp`.
 
 ## 📝 2. Register it with its resource
 

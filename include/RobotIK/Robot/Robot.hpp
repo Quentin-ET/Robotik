@@ -6,7 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file Robot.hpp
-/// The robot: its joints, sensors, actuators and kinematics, in one object.
+/// Gives a skill access to one robot: its joint measurements, sensors, devices
+/// and movement commands.
 ///
 /// A skill gets a @ref robotik::Robot: it reads the joints and the sensors and
 /// sends commands, nothing more. The program that runs the robot owns a
@@ -43,8 +44,11 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace robotik
@@ -59,14 +63,13 @@ using ActuatorSet = DeviceSet<Actuator>;
 /// Robot API used by skills: read the joints and the sensors, send
 /// commands, compute the kinematics.
 ///
-/// A skill must not advance time, swap the physics or read the truth of the
-/// simulator: if it could, the same skill would behave differently in a test
-/// and on hardware. So this class has no @c step, no backend, no ECS world,
-/// no entity, no true base, read-only sensors and a read-only kinematics:
-/// it does not store them. It cannot be built directly: an application
-/// builds a @ref RobotRuntime (or calls @ref robotik::StandaloneRobot::open), which owns this
-/// object and lends it with @ref RobotRuntime::robot; a skill receives it
-/// through @ref RobotContext.
+/// A skill can read measurements and send commands. It cannot advance time,
+/// replace the physics or read actual simulated positions. Robot stores no
+/// world, motor driver, world object or actual base position. Sensors and
+/// geometry calculations are read-only through this API. Create a @ref
+/// RobotRuntime or use @ref robotik::StandaloneRobot::open. The runtime owns
+/// this Robot and provides it through @ref RobotRuntime::robot. Skills receive
+/// it through @ref RobotContext.
 ///
 /// Why owned and not a base class: the runtime is not a kind of robot, it
 /// runs one. Owning the @ref Robot keeps the truth out of its storage, and a
@@ -97,9 +100,9 @@ class Robot final
 public:
 
     // ************************************************************************
-    /// What does not change in a robot after it is loaded: its name, its
-    /// URDF, its work frame and its moving joints, in the order of their
-    /// @ref JointId.
+    /// The robot description that stays fixed after loading: its name, model
+    /// file, work reference and moving joints. Joint order follows @ref
+    /// JointId.
     ///
     /// It is the "model" half of the model and state split of Pinocchio:
     /// the @ref Robot holds the state (measured joints, base) and its
@@ -118,11 +121,12 @@ public:
     // ************************************************************************
     struct Model
     {
-        /// Name of the robot in its URDF (@c <robot name="...">).
+        /// Name in the robot model file, from @c <robot name="...">.
         std::string name;
-        /// URDF file of the robot.
+        /// Robot model file.
         std::filesystem::path urdf;
-        /// URDF file of the tool mounted on the flange, or empty.
+        /// Model file for the tool mounted on the robot wrist; empty for no
+        /// tool.
         std::filesystem::path tool_urdf;
         /// Work frame: @c tcp when a tool is mounted, otherwise @c tool0,
         /// @c end_effector, or the last moving link.
@@ -175,13 +179,15 @@ public:
     [[nodiscard]] LinkRef requireLink(std::string const& p_name) const;
 
     // -------------------------------------------------------------------------
-    /// Solves the inverse kinematics from the measured joints.
+    /// Finds the joint values that put a link at a pose (inverse
+    /// kinematics), starting from the measured joints. The robot does not
+    /// move: give the result to @ref JointSet::moveTo.
     /// @param p_frame Link to place.
     /// @param p_target Pose wanted, in the robot base frame.
-    /// @return Joint positions indexed by @ref JointId in the SI unit of each
-    ///   joint, or nothing if the solver does not converge.
     /// @param p_goal The whole pose, or only its position or orientation
     ///   (a link with fewer than six joints above it).
+    /// @return Joint positions indexed by @ref JointId in the SI unit of each
+    ///   joint, or nothing if the solver does not converge.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::optional<std::vector<double>>
     inverseKinematics(std::string const& p_frame,
@@ -189,8 +195,8 @@ public:
                       IkGoal p_goal = IkGoal::Whole) const;
 
     // -------------------------------------------------------------------------
-    /// Solves the inverse kinematics from a chosen posture instead of the
-    /// measured joints. The solver goes to the solution closest to
+    /// Finds the joint values that put a link at a pose, starting from a
+    /// chosen posture instead of the measured joints. The solver goes to the solution closest to
     /// @p_seed: give the posture of a taught waypoint (elbow up) to keep
     /// its shape.
     /// @param p_frame Link to place.
@@ -237,6 +243,94 @@ public:
     }
 
     // -------------------------------------------------------------------------
+    /// Finds a sensor named in C++: a skill or a scenario logic keeps the
+    /// result, found once (the devices of a robot do not move in memory).
+    /// @code
+    /// auto const& camera =
+    ///     cell.requireRobot("left").requireSensor<robotik::Camera>("wrist_camera");
+    /// @endcode
+    /// @tparam T Sensor type (@ref Camera, @ref Imu, ...).
+    /// @param p_name Name of the sensor on this robot (@c wrist_camera).
+    /// @return The sensor, read only.
+    /// @throws std::invalid_argument when the robot has no sensor of this
+    ///   name and type (a mistake in the code).
+    // -------------------------------------------------------------------------
+    template <std::derived_from<Sensor> T>
+    [[nodiscard]] T const& requireSensor(std::string_view p_name) const
+    {
+        T const* const found = findSensor<T>(p_name);
+        if (found == nullptr)
+        {
+            throw std::invalid_argument("Robot '" + m_id +
+                                        "' has no sensor '" +
+                                        std::string(p_name) + "' of this type");
+        }
+        return *found;
+    }
+
+    // -------------------------------------------------------------------------
+    /// Finds a sensor whose name was read in a file, or which may be
+    /// missing (a robot without camera).
+    /// @param p_name Name of the sensor on this robot.
+    /// @return The sensor, or null when absent or of another type.
+    // -------------------------------------------------------------------------
+    template <std::derived_from<Sensor> T>
+    [[nodiscard]] T const* findSensor(std::string_view p_name) const
+    {
+        return m_sensors.template find<T>(p_name);
+    }
+
+    // -------------------------------------------------------------------------
+    /// Finds an actuator named in C++ (see @ref requireSensor).
+    /// @code
+    /// auto& arm = robot.requireActuator<robotik::JointGroup>("arm");
+    /// @endcode
+    /// @tparam T Actuator type (@ref JointGroup, @ref VacuumGripper, ...).
+    /// @param p_name Name of the actuator on this robot (@c arm).
+    /// @return The actuator.
+    /// @throws std::invalid_argument when the robot has no actuator of this
+    ///   name and type.
+    // -------------------------------------------------------------------------
+    template <std::derived_from<Actuator> T>
+    [[nodiscard]] T& requireActuator(std::string_view p_name)
+    {
+        return const_cast<T&>(std::as_const(*this).template requireActuator<T>(p_name));
+    }
+
+    /// @copydoc requireActuator(std::string_view)
+    template <std::derived_from<Actuator> T>
+    [[nodiscard]] T const& requireActuator(std::string_view p_name) const
+    {
+        T const* const found = findActuator<T>(p_name);
+        if (found == nullptr)
+        {
+            throw std::invalid_argument("Robot '" + m_id +
+                                        "' has no actuator '" +
+                                        std::string(p_name) + "' of this type");
+        }
+        return *found;
+    }
+
+    // -------------------------------------------------------------------------
+    /// Finds an actuator whose name was read in a file, or which may be
+    /// missing.
+    /// @param p_name Name of the actuator on this robot.
+    /// @return The actuator, or null when absent or of another type.
+    // -------------------------------------------------------------------------
+    template <std::derived_from<Actuator> T>
+    [[nodiscard]] T* findActuator(std::string_view p_name)
+    {
+        return m_actuators.template find<T>(p_name);
+    }
+
+    /// @copydoc findActuator(std::string_view)
+    template <std::derived_from<Actuator> T>
+    [[nodiscard]] T const* findActuator(std::string_view p_name) const
+    {
+        return m_actuators.template find<T>(p_name);
+    }
+
+    // -------------------------------------------------------------------------
     /// @return The sensors, read only: a skill reads them, it cannot change
     ///   their source, their noise seed nor their reading (the runtime
     ///   does, @ref RobotRuntime::getSensors). A command to a sensor
@@ -249,7 +343,7 @@ public:
 
     // -------------------------------------------------------------------------
     /// @return The actuators: a skill commands them (to add one: @ref
-    /// RobotRuntime::addActuator).
+    ///   RobotRuntime::addActuator).
     // -------------------------------------------------------------------------
     [[nodiscard]] ActuatorSet& getActuators()
     {
@@ -265,9 +359,9 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Resources of the robot, read only; shared with the other
-    /// robots of a world. The scheduler reserves them; faults and devices
-    /// change them through @ref RobotRuntime::getResources.
+    /// @return The resources of the robot, read only; shared with the other
+    ///   robots of a world. The scheduler reserves them; faults and devices
+    ///   change them through @ref RobotRuntime::getResources.
     // -------------------------------------------------------------------------
     [[nodiscard]] ResourceManager const& getResources() const
     {
@@ -275,10 +369,10 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Estimated base pose and velocity in the world (see @ref
-    /// LocalizationFidelity): the true base with @c localization: @c truth,
-    /// what the localization of the plugin wrote otherwise. A robot bolted
-    /// to a table keeps its start pose.
+    /// @return The estimated base pose and velocity in the world (see @ref
+    ///   LocalizationFidelity): the true base with @c localization: @c truth,
+    ///   what the localization of the plugin wrote otherwise. A robot bolted
+    ///   to a table keeps its start pose.
     // -------------------------------------------------------------------------
     [[nodiscard]] BaseState const& getBase() const
     {
@@ -286,7 +380,8 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Analytical model (Pinocchio), read only.
+    /// @return The geometry of the robot (Pinocchio), read only: for the
+    ///   joint indexes and the links that the methods above do not give.
     // -------------------------------------------------------------------------
     [[nodiscard]] Kinematics const& getKinematics() const
     {
@@ -294,7 +389,8 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return What does not change: name, URDF, work frame, joint names.
+    /// @return The fixed robot description: name, model file, work reference
+    /// and joint names.
     // -------------------------------------------------------------------------
     [[nodiscard]] Model const& getModel() const
     {
@@ -302,7 +398,8 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Name of the URDF robot.
+    /// @return The model name. Two copies of the same model share it; see @ref
+    /// getId.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::string const& getName() const
     {
@@ -310,9 +407,9 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Id of the robot in its world (the entity id of the world file);
-    /// the URDF name until @ref setId. Two copies of a model share the name,
-    /// not the id.
+    /// @return The world id of this robot, such as left_arm. Before @ref
+    /// RobotRuntime::setId, it is the model name. Copies of one model share its
+    /// name, but have different world ids.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::string const& getId() const
     {
@@ -320,8 +417,8 @@ public:
     }
 
     // -------------------------------------------------------------------------
-    /// @return Work frame: @c tcp when a tool is mounted, otherwise @c tool0,
-    /// @c end_effector, or the last moving link.
+    /// @return The work frame: @c tcp when a tool is mounted, otherwise
+    ///   @c tool0, @c end_effector, or the last moving link.
     // -------------------------------------------------------------------------
     [[nodiscard]] std::string const& getTool() const
     {

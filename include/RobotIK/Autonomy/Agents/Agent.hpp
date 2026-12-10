@@ -6,19 +6,26 @@
 // See LICENSING.md for details.
 
 /// @file Agent.hpp
-/// Something that maps an observation to an action.
+/// Describes how a controller receives measurements and returns commands. These
+/// values are called an observation (AgentObservation.hpp) and an
+/// action (AgentAction.hpp).
 ///
 /// A fly brain, a reinforcement-learning policy, a classical controller or a
 /// scripted player all share this surface. None of them sees MuJoCo, Compages
 /// or the files that built the world.
 ///
+/// An agent is the decision of one robot, as numbers in and numbers out (a
+/// learned policy, a simulated brain). It is not a person of a story: the
+/// people that move and talk in a scenario are actors (Mission/Story/).
+///
 /// @par Contract
-/// - Promises: an agent sees only its @ref robotik::Observation.
+/// - Promises: an agent sees only its @ref robotik::AgentObservation.
 /// - Expects: @c update at each step, with the time since the last one.
 #pragma once
 
-#include "RobotIK/Autonomy/Agents/Action.hpp"
-#include "RobotIK/Autonomy/Agents/Observation.hpp"
+#include "RobotIK/Autonomy/Agents/AgentAction.hpp"
+#include "RobotIK/Autonomy/Agents/AgentObservation.hpp"
+#include "RobotIK/Common/Math.hpp"
 
 namespace robotik
 {
@@ -33,11 +40,11 @@ namespace robotik
 /// class Proportional : public robotik::Agent
 /// {
 /// public:
-///     robotik::Action update(robotik::Observation const& p_obs, Seconds)
+///     robotik::AgentAction update(robotik::AgentObservation const& p_obs, Seconds)
 ///     override
 ///     {
 ///         float const error = p_obs.values[1] - p_obs.values[0];
-///         return robotik::Action{ { 2.0f * error } };
+///         return robotik::AgentAction{ { 2.0f * error } };
 ///     }
 /// };
 /// @endcode
@@ -54,7 +61,7 @@ public:
     /// @param p_dt Time since the previous call.
     /// @return The command to apply until the next call.
     // ------------------------------------------------------------------------
-    virtual Action update(Observation const& p_observation, Seconds p_dt) = 0;
+    virtual AgentAction update(AgentObservation const& p_observation, Seconds p_dt) = 0;
 };
 
 } // namespace robotik

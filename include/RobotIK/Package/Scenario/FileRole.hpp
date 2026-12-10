@@ -6,10 +6,12 @@
 // See LICENSING.md for details.
 
 /// @file FileRole.hpp
-/// The role of a package file, read from its double extension.
+/// Finds what a file is for from the two parts at the end of its name, such as
+/// .world.yaml.
 ///
 /// @code{.text}
 /// worlds/arm.world.yaml                   world
+/// worlds/duck.robot.yaml                  robot (model, home, devices)
 /// scenarios/wave.scenario.yaml            scenario
 /// scenarios/pick.rl.yaml                  learned policy scenario (id pick_rl)
 /// scenarios/wave.bt.yaml                  behavior tree
@@ -32,6 +34,14 @@
 namespace robotik
 {
 
+// GCC warns that FileRole::Trajectory shadows the alias robotik::Trajectory
+// (Robot/Trajectory.hpp). A scoped enumerator is always written
+// FileRole::Trajectory, so nothing is hidden: a false positive (Clang is
+// silent).
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
 // ****************************************************************************
 /// What a package file is for, from its name.
 ///
@@ -42,17 +52,23 @@ namespace robotik
 // ****************************************************************************
 enum class FileRole
 {
-    World,      ///< @c x.world.yaml: robots, objects, sensors.
-    Scenario,   ///< @c x.scenario.yaml: a world plus a scenario logic.
-    Rl,         ///< @c x.rl.yaml: a scenario driven by a learned policy.
-    Tree,       ///< @c x.bt.yaml: a behavior tree.
-    Domain,     ///< @c x.domain.pddl: a PDDL domain.
-    Trajectory, ///< @c x.trajectory.yaml: a list of waypoints.
-    Story,      ///< @c x.story.yaml: places and behaviors a story imports.
-    Experiment, ///< @c x.experiment.yaml: several runs to compare.
+    World,       ///< @c x.world.yaml: robots, objects, sensors.
+    Scenario,    ///< @c x.scenario.yaml: a world plus a scenario logic.
+    Rl,          ///< @c x.rl.yaml: a scenario driven by a learned policy.
+    Tree,        ///< @c x.bt.yaml: a behavior tree.
+    Domain,      ///< @c x.domain.pddl: a PDDL domain.
+    Trajectory,  ///< @c x.trajectory.yaml: a list of waypoints.
+    Story,       ///< @c x.story.yaml: places and behaviors a story imports.
+    Experiment,  ///< @c x.experiment.yaml: several runs to compare.
+    Robot,       ///< @c x.robot.yaml: a model with its home and devices.
+    Factory,     ///< @c x.factory.yaml: cells joined by buffers.
+    Regressions, ///< @c x.regressions.yaml: runs an experiment plays first.
     /// No known double extension.
     Unknown,
 };
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 // ----------------------------------------------------------------------------
 /// Reads the role of a file from its name.

@@ -6,7 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file ContainerBounds.hpp
-/// Axis-aligned inner cavity of open box containers (@c CONTAINER shape).
+/// Calculates the free space inside an open box whose sides follow the world
+/// axes.
 ///
 /// @par Scope
 /// Helpers for scenario props whose @ref robotik::ecs::Shape::Type is
@@ -44,8 +45,8 @@
 /// - Promises: pure functions on the data of a shape; no world access.
 #pragma once
 
-#include "RobotIK/Robot/Components/Objects.hpp"
 #include "RobotIK/Common/Math.hpp"
+#include "RobotIK/Robot/Components/Objects.hpp"
 
 #include <optional>
 
@@ -64,11 +65,11 @@ namespace robotik::scene
 // ****************************************************************************
 struct ContainerInner
 {
-    Vector3 center{};     ///< XY centre of the cavity (entity position).
-    double half_x = 0.0;  ///< Half-width along X inside the walls.
-    double half_y = 0.0;  ///< Half-width along Y inside the walls.
-    double floor_z = 0.0; ///< Z of the top surface of the inner floor slab.
-    double rim_z = 0.0;   ///< Z of the top of the walls.
+    Vector3 center{};      ///< XY centre of the cavity (entity position).
+    Length half_x{ 0.0 };  ///< Half-width along X inside the walls.
+    Length half_y{ 0.0 };  ///< Half-width along Y inside the walls.
+    Length floor_z{ 0.0 }; ///< Z of the top surface of the inner floor slab.
+    Length rim_z{ 0.0 };   ///< Z of the top of the walls.
 };
 
 // ----------------------------------------------------------------------------
@@ -90,7 +91,7 @@ innerBounds(ecs::Shape const& p_object, Vector3 const& p_center);
 // ----------------------------------------------------------------------------
 [[nodiscard]] bool insideInner(ContainerInner const& p_inner,
                                Vector3 const& p_point,
-                               double p_margin = 0.0);
+                               Length p_margin = Length(0.0));
 
 // ----------------------------------------------------------------------------
 /// Tells whether a point is above the outer footprint of an object, seen
@@ -104,7 +105,7 @@ innerBounds(ecs::Shape const& p_object, Vector3 const& p_center);
 [[nodiscard]] bool overOuterFootprint(ecs::Shape const& p_object,
                                       Vector3 const& p_center,
                                       Vector3 const& p_point,
-                                      double p_slack = 0.0);
+                                      Length p_slack = Length(0.0));
 
 // ----------------------------------------------------------------------------
 /// Tells whether a box fits in the cavity: within the walls and not below
@@ -175,8 +176,8 @@ innerBounds(ecs::Shape const& p_object, Vector3 const& p_center);
 [[nodiscard]] std::optional<Vector3> dropInto(ecs::Shape const& p_container,
                                               Vector3 const& p_container_center,
                                               Vector3 const& p_point,
-                                              double p_half_z,
-                                              double p_lift,
-                                              double p_slack);
+                                              Length p_half_z,
+                                              Length p_lift,
+                                              Length p_slack);
 
 } // namespace robotik::scene

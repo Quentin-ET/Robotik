@@ -6,7 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file PluginSession.hpp
-/// Catalog, library and scenario instance used by Simulator and Headless.
+/// Loads a plugin and prepares its scenario. It keeps both alive for as long as
+/// the running simulation needs them.
 ///
 /// Tear-down order: stop the plugin, destroy the @ref robotik::Simulation (it
 /// still uses the scenario logic), then @ref robotik::PluginSession::release which
@@ -19,22 +20,24 @@
 /// - Expects: the tear-down order above.
 #pragma once
 
-#include "RobotIK/Robot/Assets/AssetResolver.hpp"
 #include "RobotIK/Package/Plugin/PluginCatalog.hpp"
 #include "RobotIK/Package/Plugin/PluginHost.hpp"
-#include "RobotIK/Package/Plugin/PluginManager.hpp"
+#include "RobotIK/Robot/Assets/AssetResolver.hpp"
 
+#include "RobotIK/Autonomy/Skills/SkillScheduler.hpp"
 #include "RobotIK/Common/Signal.hpp"
-#include "RobotIK/Autonomy/SkillScheduler.hpp"
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace robotik
 {
+
+class PluginManager; // Package/Plugin/PluginManager.hpp, private to the core
 
 class ScenarioLogic;
 class Simulation;
@@ -56,16 +59,13 @@ enum class PluginPrepare : std::uint8_t
 // ****************************************************************************
 /// One loaded plugin and the scenario currently prepared on it.
 ///
-/// The simulator and Headless load plugins the same way: find the package of
-/// a scenario, open its library, check its ids and its API version, create
-/// the scenario logic, then call the plugin around each step. A headless
-/// program does not use it directly: @ref StandaloneSimulation::openPlugin
-/// owns one and runs this sequence in the right order; the simulator keeps
-/// its own, because its world is shared with the rendering. This class holds that
-/// sequence once, so both hosts behave alike and a test can drive a plugin
-/// without a host. The order matters: the simulation is destroyed before
-/// @ref release, because the scenario logic it points to is freed there. An error
-/// of the plugin is a message (@ref error), never a crash of the host.
+/// Both command-line and graphical hosts use this loading sequence: find the
+/// scenario package, open its library, check its ids and API version, then
+/// create its logic. Plugin calls surround each simulation update. @ref
+/// StandaloneSimulation::openPlugin owns this session for a program without a
+/// window. The simulator owns a session beside its shared drawing world.
+/// Destroy the simulation before @ref release, because release deletes its
+/// scenario logic. Plugin errors are returned as messages through @ref error.
 ///
 /// @code
 /// robotik::PluginSession session;
@@ -92,7 +92,8 @@ class PluginSession
 {
 public:
 
-    PluginSession() = default;
+    /// An empty session: no package scanned, no plugin loaded.
+    PluginSession();
     PluginSession(PluginSession const&) = delete;
     PluginSession& operator=(PluginSession const&) = delete;
 
@@ -160,13 +161,7 @@ public:
     }
 
     /// @return True from @ref prepare until @ref release.
-    [[nodiscard]] bool active() const
-    {
-        return m_manager.state() == PluginState::Setup ||
-               m_manager.state() == PluginState::Running ||
-               m_manager.state() == PluginState::Paused ||
-               m_manager.state() == PluginState::Stopped;
-    }
+    [[nodiscard]] bool active() const;
 
     // -------------------------------------------------------------------------
     /// Checks the asset packs and plugins the package depends on, loads the
@@ -203,7 +198,7 @@ public:
     /// that changed. Call it after each simulation step.
     /// @param p_dt Duration of the step (s).
     // -------------------------------------------------------------------------
-    void afterStep(double p_dt);
+    void afterStep(Seconds p_dt);
 
     /// Sends a key event (if the plugin subscribed to it).
     void publishKey(std::int32_t p_code);
@@ -246,8 +241,9 @@ private:
     AssetResolver m_assets;
     /// Services given to the plugin.
     PluginHost m_host;
-    /// Library and instance of the plugin.
-    PluginManager m_manager;
+    /// Library and instance of the plugin (a private header: the hosts do
+    /// not see the loader).
+    std::unique_ptr<PluginManager> m_manager;
     /// Id of the loaded package.
     std::string m_package_id;
     /// Id of the prepared scenario.

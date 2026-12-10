@@ -6,13 +6,15 @@
 // See LICENSING.md for details.
 
 #include "RobotIK/Autonomy/Planning/PlanExecutor.hpp"
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
+#include "RobotIK/Autonomy/Planning/Backchaining.hpp"
 #include "RobotIK/Autonomy/Planning/PlanGraph.hpp"
+#include "RobotIK/Autonomy/Planning/PlanningEngine.hpp"
 
-#include "RobotIK/Robot/Robot.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
-#include "RobotIK/Autonomy/SkillScheduler.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
+#include "RobotIK/Autonomy/Skills/SkillScheduler.hpp"
 #include "RobotIK/Autonomy/Skills/SkillNodes.hpp"
+#include "RobotIK/Robot/Robot.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -25,6 +27,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// A PDDL name: a letter, then letters, digits, '_' or '-'.
 static bool pddlName(std::string_view p_name)
 {
@@ -35,14 +38,15 @@ static bool pddlName(std::string_view p_name)
     }
     return std::ranges::all_of(
         p_name,
-        [](char p_c)
+        [](char p_c) noexcept
         {
             return std::isalnum(static_cast<unsigned char>(p_c)) != 0 ||
                    p_c == '_' || p_c == '-';
         });
 }
 
-/// YAML double-quoted scalar.
+// -----------------------------------------------------------------------------
+/// A YAML text value enclosed in double quotes.
 static std::string yamlQuoted(std::string_view p_text)
 {
     std::string result = "\"";
@@ -57,6 +61,7 @@ static std::string yamlQuoted(std::string_view p_text)
     return result + "\"";
 }
 
+// -----------------------------------------------------------------------------
 /// Reads a whole file, or throws when it cannot be opened.
 static std::string readFile(std::filesystem::path const& p_file)
 {
@@ -71,12 +76,14 @@ static std::string readFile(std::filesystem::path const& p_file)
     return text.str();
 }
 
+// -----------------------------------------------------------------------------
 /// "(pick red_cube)" for a step.
 static std::string label(GroundAction const& p_step)
 {
     return toPddl(p_step);
 }
 
+// -----------------------------------------------------------------------------
 char const* toString(PlanState p_state)
 {
     switch (p_state)
@@ -95,6 +102,7 @@ char const* toString(PlanState p_state)
     return "?";
 }
 
+// -----------------------------------------------------------------------------
 char const* toString(StepStatus p_status)
 {
     switch (p_status)
@@ -109,6 +117,23 @@ char const* toString(StepStatus p_status)
             return "failed";
     }
     return "?";
+}
+
+// ----------------------------------------------------------------------------
+PlanExecutor::PlanExecutor(PlannerSpec p_spec,
+                           std::vector<PlanningEntity> const& p_entities,
+                           PlanningDomain const& p_domain,
+                           std::string const& p_name,
+                           bt::NodeFactory& p_factory,
+                           SkillScheduler& p_skills)
+    : PlanExecutor(std::move(p_spec),
+                   p_entities,
+                   p_domain,
+                   p_name,
+                   p_factory,
+                   p_skills,
+                   makeKairosPlanner())
+{
 }
 
 // ----------------------------------------------------------------------------
@@ -407,7 +432,7 @@ TreeClock PlanExecutor::treeClock() const
 }
 
 // ----------------------------------------------------------------------------
-Status PlanExecutor::tick(RobotContext const& p_context)
+Status PlanExecutor::tick(CellContext const& p_context)
 {
     m_context = &p_context;
     m_now = p_context.time;
@@ -494,13 +519,14 @@ Status PlanExecutor::tick(RobotContext const& p_context)
     }
 }
 
+// -----------------------------------------------------------------------------
 bt::Tree const* PlanExecutor::tree() const
 {
     return m_tree.get();
 }
 
 // ----------------------------------------------------------------------------
-void PlanExecutor::plan(RobotContext const& p_context, std::string p_cause)
+void PlanExecutor::plan(CellContext const& p_context, std::string p_cause)
 {
     PlanningRecord record;
     record.time = p_context.time;
@@ -542,7 +568,8 @@ void PlanExecutor::plan(RobotContext const& p_context, std::string p_cause)
         {
             // The only wall clock of a run: say it, a CI must not trust it.
             why += " after " +
-                   std::to_string(static_cast<long>(result.milliseconds)) +
+                   std::to_string(
+                       static_cast<long>(result.elapsed.value() * 1000.0)) +
                    " ms; the result depends on the machine";
         }
         // A wrong problem will not get better by waiting.
@@ -779,7 +806,7 @@ std::vector<Literal> PlanExecutor::effects(std::size_t p_step,
 
 // ----------------------------------------------------------------------------
 bt::Status PlanExecutor::check(std::size_t p_step,
-                               RobotContext const& p_context)
+                               CellContext const& p_context)
 {
     if (p_step >= m_plan.size())
     {
@@ -816,7 +843,7 @@ bt::Status PlanExecutor::check(std::size_t p_step,
 }
 
 // ----------------------------------------------------------------------------
-bt::Status PlanExecutor::skip(std::size_t p_step, RobotContext const& p_context)
+bt::Status PlanExecutor::skip(std::size_t p_step, CellContext const& p_context)
 {
     bool partial = true;
     std::vector<Literal> const expected = effects(p_step, partial);
@@ -899,7 +926,7 @@ void PlanExecutor::finish(std::size_t p_step, StepStatus p_status)
     m_steps[p_step] = p_status;
     m_done = static_cast<std::size_t>(std::ranges::count_if(
         m_steps,
-        [](StepStatus p_s)
+        [](StepStatus p_s) noexcept
         { return p_s == StepStatus::Done || p_s == StepStatus::Skipped; }));
 }
 
@@ -976,7 +1003,7 @@ std::vector<StepOrder> PlanExecutor::partialOrder() const
 
 // ----------------------------------------------------------------------------
 bool PlanExecutor::seenSince(Atom const& p_atom,
-                             RobotContext const& p_context,
+                             CellContext const& p_context,
                              Seconds p_since) const
 {
     if (evaluate(p_atom, p_context) == Truth::Unknown)
@@ -987,7 +1014,7 @@ bool PlanExecutor::seenSince(Atom const& p_atom,
     // observed again since the step started.
     for (std::string const& id : ids(p_atom.args))
     {
-        WorldObject const* belief = p_context.world_model.find(id);
+        WorldObject const* belief = p_context.beliefs.find(id);
         if (belief != nullptr && belief->seen < p_since)
         {
             return false;
@@ -998,7 +1025,7 @@ bool PlanExecutor::seenSince(Atom const& p_atom,
 
 // ----------------------------------------------------------------------------
 Truth PlanExecutor::evaluate(Atom const& p_atom,
-                             RobotContext const& p_context) const
+                             CellContext const& p_context) const
 {
     if (Observer const* observer = m_domain.observer(p_atom.predicate))
     {
@@ -1006,7 +1033,7 @@ Truth PlanExecutor::evaluate(Atom const& p_atom,
         // A belief too old says nothing any more.
         for (std::string const& id : args)
         {
-            WorldObject const* belief = p_context.world_model.find(id);
+            WorldObject const* belief = p_context.beliefs.find(id);
             if (belief != nullptr && observed(*belief) &&
                 p_context.time - belief->seen > m_max_age)
             {
@@ -1028,7 +1055,7 @@ Truth PlanExecutor::evaluate(Atom const& p_atom,
 }
 
 // ----------------------------------------------------------------------------
-std::string PlanExecutor::goalReached(RobotContext const& p_context) const
+std::string PlanExecutor::goalReached(CellContext const& p_context) const
 {
     for (Literal const& goal : m_spec.goal)
     {
@@ -1042,7 +1069,7 @@ std::string PlanExecutor::goalReached(RobotContext const& p_context) const
 }
 
 // ----------------------------------------------------------------------------
-std::string PlanExecutor::stepFailure(RobotContext const& p_context) const
+std::string PlanExecutor::stepFailure(CellContext const& p_context) const
 {
     std::size_t const failed = failingStep();
     if (failed >= m_plan.size())
@@ -1075,7 +1102,7 @@ std::string PlanExecutor::stepFailure(RobotContext const& p_context) const
         if (ResourceId const blocker = m_skills.blocker(id);
             blocker != NO_RESOURCE)
         {
-            text += ": " + p_context.robot.getResources().name(blocker);
+            text += ": " + m_skills.getResources().getName(blocker);
         }
         return text + ")";
     }
@@ -1090,7 +1117,7 @@ void PlanExecutor::fail(std::string p_why)
 }
 
 // ----------------------------------------------------------------------------
-void PlanExecutor::retry(RobotContext const& p_context, std::string p_cause)
+void PlanExecutor::retry(CellContext const& p_context, std::string p_cause)
 {
     if (m_replans >= m_spec.max_replans)
     {
@@ -1113,7 +1140,7 @@ PlanExecutor::ids(std::vector<std::string> const& p_names) const
     {
         auto const object =
             std::ranges::find_if(m_objects,
-                                 [&](PlanningObject const& p_object)
+                                 [&](PlanningObject const& p_object) noexcept
                                  { return p_object.name == name; });
         result.push_back(object != m_objects.end() ? object->id : name);
     }
@@ -1122,7 +1149,7 @@ PlanExecutor::ids(std::vector<std::string> const& p_names) const
 
 // ----------------------------------------------------------------------------
 std::vector<ObservedAtom>
-PlanExecutor::observe(RobotContext const& p_context) const
+PlanExecutor::observe(CellContext const& p_context) const
 {
     std::vector<ObservedAtom> result;
     for (auto const& [name, observer] : m_domain.observers())
@@ -1175,7 +1202,7 @@ PlanExecutor::observe(RobotContext const& p_context) const
 }
 
 // ----------------------------------------------------------------------------
-std::string PlanExecutor::problem(RobotContext const& p_context) const
+std::string PlanExecutor::problem(CellContext const& p_context) const
 {
     return problemOf(observe(p_context));
 }
@@ -1246,12 +1273,13 @@ bool PlanExecutor::acting(std::size_t p_action) const
 
 // ----------------------------------------------------------------------------
 bt::Status PlanExecutor::condition(std::size_t p_condition,
-                                   RobotContext const& p_context)
+                                   CellContext const& p_context)
 {
     BackchainCondition const& condition = m_backchain.conditions[p_condition];
-    // Actions are atomic, as in PDDL: the preconditions of a running action
-    // were read when it started, and the condition it makes true waits for
-    // its end (the status of the nodes is the one of the last tick).
+    // An action checks its start conditions when it starts. Its expected result
+    // is checked when it ends. While it runs, its nodes keep the status of the
+    // latest update. This follows the PDDL rule that an action is one complete
+    // operation.
     if (acting(condition.action))
     {
         return bt::Status::SUCCESS;
@@ -1275,7 +1303,7 @@ bt::Status PlanExecutor::condition(std::size_t p_condition,
 }
 
 // ----------------------------------------------------------------------------
-bool PlanExecutor::grow(RobotContext const& p_context)
+bool PlanExecutor::grow(CellContext const& p_context)
 {
     /// Most actions put under one condition: the ones that need the fewest
     /// changes first.
@@ -1360,7 +1388,7 @@ bool PlanExecutor::grow(RobotContext const& p_context)
 }
 
 // ----------------------------------------------------------------------------
-void PlanExecutor::compileBackchain(RobotContext const& p_context,
+void PlanExecutor::compileBackchain(CellContext const& p_context,
                                     std::string p_cause)
 {
     // The steps are the actions of the tree; the ones done stay done.

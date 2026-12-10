@@ -1,10 +1,10 @@
 # 🛎 Reception
 
-People walk, queue and talk in the hall of a reception robot, as the story of the scenario says ([The story of a scenario](../../doc/reference/story-file.md)). The robot, a LimX HU_D04 humanoid of the plugin HumanoidWalk, stands behind the desk. It turns its head to the person it attends to, greets who comes, registers the woman and shows the way to the man. [ROADMAP-HRI.md](../../ROADMAP-HRI.md) lists what it still needs.
+People walk, queue and talk in the hall of a reception robot, as the story of the scenario says ([The story of a scenario](../../doc/reference/story-file.md)). In `welcome`, the LimX HU_D04 humanoid of the plugin HumanoidWalk stands behind the desk. It turns its head to the person it attends to, greets who comes, checks the woman's appointment, records her arrival and shows the way to the man. [ROADMAP-HRI.md](../../ROADMAP-HRI.md) lists what it still needs.
 
 ## 🧠 The robot
 
-The tree [scenarios/reception.bt.yaml](scenarios/reception.bt.yaml) runs two things at once: the eyes (the skill `LookAt`) and the voice, a list of reactive behaviors (greet, register, show the way) in the manner of the schedules of Half-Life ([Reactive behaviors](../../doc/concepts/04-skills-and-behavior-trees.md#-reactive-behaviors)). The sentences are in the `parameters` of the scenario: one skill `Say(id)` each.
+The tree [scenarios/reception.bt.yaml](scenarios/reception.bt.yaml) runs two things at once: the eyes (the skill `LookAt`) and the voice, a list of reactive behaviors (greet, register, show the way) in the manner of the schedules of Half-Life ([Reactive behaviors](../../doc/concepts/04-skills-and-behavior-trees.md#-reactive-behaviors)). The greeting and directions are in the scenario parameters: one skill `Say(id)` each. The skill `CheckIn` checks the agenda and speaks its result.
 
 The robot sees the people with the camera of its head: YOLOX finds them, the tracker follows them, YuNet and SFace tell who they are ([Perceiving people](../../doc/concepts/09-perceiving-people.md)). `make robotik_reception` downloads the three networks into `data/models/` and checks their SHA256. Headless there is no image: the scenario asks for the true positions of the people instead (`perception: { blind: truth }`). The metric `reception.gaze_error` is the angle between where the head looks and the person attended to.
 
@@ -12,9 +12,93 @@ The robot sees the people with the camera of its head: YOLOX finds them, the tra
 
 ```bash
 make robotik_reception
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/welcome.scenario.yaml --trace
-./build/linux-gcc-debug/bin/RobotIK-Simulator build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/welcome.scenario.yaml   # Space: play
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/welcome.scenario.yaml --trace
+./build/linux-gcc-debug/bin/robotik-sim build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/welcome.scenario.yaml   # Space: play
 ```
+
+## 📁 The agenda and arrivals
+
+The scenario parameters contain the local agenda under `reception.appointments`.
+Each appointment has an `id`, a `visitor`, a `host`, a `time` and a `room`.
+The time is an hour such as `"10:00"`; the check-in compares it with the hour of the clock of the mission.
+
+The visitor's sentences tell their meaning beside their words: the slots `name`, `host` and `time` (`tells:` of a `say`).
+The scenarios use `hearing: { fidelity: meaning }`, so the microphone gives these slots to the robot: a mock of the understanding, written in the report.
+A language model that finds the slots in the words can replace this mock later; the check-in does not change.
+The declared name does not depend on the name of the visual track.
+
+`CheckIn` reads the slots of every sentence of the person it attends to.
+While a slot is missing, it asks for it (`ask_name`, `ask_host`, `ask_time`, with `asks:`) and waits 10 s for the answer; no answer ends with `request_not_understood`.
+It records an arrival only when all three fields match one appointment.
+It confirms the host, time and room from that appointment.
+A missing appointment or several matching appointments produce a refusal without an arrival.
+A repeated request for the same appointment keeps the first arrival.
+The register stores the arrival time from the mission clock and clears arrivals when the simulation resets.
+
+The metric `reception.registered` counts arrivals in this register.
+The story cannot change the register. A visitor who asks for directions does not increase this count.
+The robot does not notify the host or create a new appointment yet.
+
+The `welcome` scenario checks one arrival and the order of the queue.
+
+## 🎲 One check-in, many runs
+
+What the visitor says changes from one run to the next. The [check_in scenario](scenarios/check_in.scenario.yaml) writes the visitor once and declares five inputs: when she comes (`arrival`, from 20 min early to 30 min late), what she says first (`all`, `name`, `nothing`), whom she comes to see (`Martin`, in the agenda, or `Durand`, not in it), whether she answers the questions, and what the microphone gives (`meaning` or `text`). The assertions say what must happen in each case, with `when:`.
+
+The run starts at the hour she comes: `clock: { time_of_day: "10:00", offset: "${input.arrival}" }`. `CheckIn` compares the hour of the clock (`RobotContext::time_of_day`) with the time of the meeting. A visitor more than 15 min late (`reception.late_after`, in seconds) hears `too_late` and is not registered; a visitor more than 5 min early is registered and hears that the host expects her later.
+
+The visitor is written in [scenarios/visitor.story.yaml](scenarios/visitor.story.yaml): `introduce_all`, `introduce_name`, `introduce_nothing`, and `answer`. Her words come from what the actor knows (`story.actors.woman.knows`: name, host, time, and the sentences that say them). One event per slot answers the question of the robot (`for_each: { slot: [name, host, time] }`).
+
+Run the first value of each input, or other values:
+
+```bash
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/check_in.scenario.yaml --trace
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/check_in.scenario.yaml --input says_first=nothing --input host=Durand --trace
+```
+
+The [reception experiment](experiments/reception.experiment.yaml) plays the family: 18 pairwise runs of the 120 combinations, 3 runs where the agenda has no match, the 6 arrivals of a visitor the robot understands, and the 3 escorts, in about 20 s. Its report gives the coverage of each input value, and the assertions that no run judged:
+
+```bash
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/experiments/reception.experiment.yaml
+```
+
+## ▶ Accompany a visitor
+
+The [escort scenario](scenarios/escort.scenario.yaml) adds accompaniment after a successful arrival registration.
+The robot announces the departure, follows a route around the desk, then returns to reception.
+Success requires both the robot and its visitor near the meeting room.
+The attention stays on the registered visitor during accompaniment.
+
+This stage uses a kinematic mobile platform mock. The humanoid keeps its posture while its base translates.
+The backend reports the base pose through the runtime, and the skill reads estimated localization and person beliefs.
+`reception.navigation_mock = 1` identifies this mode in the report.
+It does not test the walking policy, balance or contacts.
+
+```bash
+make robotik_reception
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/escort.scenario.yaml --trace
+```
+
+`parameters.escort.routes` maps each room name from the agenda to a path in world coordinates.
+Each point is `[x, y, z]`; navigation uses X and Y and keeps the platform height.
+`return_path` takes the platform back to the desk.
+These routes are configured manually. The platform does not find paths or avoid moving obstacles.
+
+The platform stops when the visitor is more than `stop_distance` away.
+It resumes when the visitor is within `resume_distance`.
+These two distances prevent repeated starts and stops at one threshold.
+An observation older than `fresh_for` also stops the platform.
+After `lost_timeout` without a fresh observation, the skill fails and the tree returns the robot to reception.
+The failure does not announce arrival at the meeting room.
+
+The input `trouble` chooses what the visitor does on the way: `none`, `pause` (she stops for seven seconds, then follows again) or `lost` (she leaves the world during accompaniment).
+All three runs check the return to the desk and that the platform stops while it waits:
+
+```bash
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/Reception/scenarios/escort.scenario.yaml --input trouble=lost --trace
+```
+
+`reception.guide_wait_time` measures the time spent waiting.
 
 ## 🧍 The people
 
@@ -39,4 +123,5 @@ The first run downloads three asset packs of MakeHuman into `~/.cache/robotik/mp
 - The clips come from a Mixamo character, so their license is not checked.
 - The renderer does not show the morph targets yet: the faces keep the neutral expression.
 - The detectors are trained on photos; no run in the simulator has checked them on the rendered people yet.
-- The robot does not move its body: it cannot guide a visitor yet.
+- The robot gets the meaning of the words from the story (`hearing: meaning`); with `text`, it understands nothing yet. Arrivals stay in memory for one run; no external calendar is connected.
+- Accompaniment uses a kinematic mock with manually configured paths. Humanoid walking and obstacle avoidance remain to be connected.

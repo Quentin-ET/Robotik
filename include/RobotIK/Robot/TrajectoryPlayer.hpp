@@ -6,10 +6,9 @@
 // See LICENSING.md for details.
 
 /// @file TrajectoryPlayer.hpp
-/// Replays a @ref robotik::Trajectory on a robot: at each step it gives the
-/// motors the next joint targets, so the robot goes through the waypoints
-/// and starts and stops each move without a jerk. The teach pendant records
-/// the trajectory; this class replays it, in the simulator or in a program.
+/// Moves a robot through a list of saved targets. Each update sends the next
+/// joint commands. Each move starts and ends with zero speed and acceleration.
+/// The list can come from the teach pendant or a file.
 ///
 /// @par Contract
 /// - Promises: the player changes only the joint targets of the robot; it
@@ -46,20 +45,17 @@ class Robot;
 /// gives its motions to skills (the scheduler reserves the joints); this
 /// class does not reserve them.
 ///
-/// How: @ref play goes through all the waypoints (again and again with
-/// @c loop), @ref goTo to one of them. Call @ref update at each step while
-/// @ref isPlaying is true. Between two waypoints:
-/// - a joint waypoint, or a cartesian one with @c Path::Joint: each joint
-///   follows a quintic curve (zero speed and zero acceleration at both
-///   ends), and all the joints arrive together;
-/// - a cartesian waypoint with @c Path::Linear: the link follows the
-///   straight line and the shortest turn, with the same quintic time law;
-///   the inverse kinematics runs at each step.
+/// @ref play visits every waypoint; @c loop repeats the list. @ref goTo visits
+/// one waypoint. Call @ref update at each step while @ref isPlaying is true.
+/// Joint paths use a smooth curve with zero speed and acceleration at both
+/// ends. All joints arrive together. For @c Path::Linear, the selected part
+/// follows a straight line and the shortest rotation. Inverse kinematics is
+/// calculated at every step.
 ///
-/// The time of a move is the duration of the waypoint. Without one, it is
-/// the time of the slowest joint at its speed limit (a quintic reaches 1.875
-/// times its mean speed), or @ref DEFAULT_DURATION when no joint has a speed
-/// limit; never less than @ref MIN_DURATION.
+/// Use the waypoint duration when provided. Otherwise calculate the duration
+/// from the slowest joint and its speed limit. The smooth curve has a peak
+/// speed 1.875 times its mean speed. Use @ref DEFAULT_DURATION when no joint
+/// has a speed limit. Every move lasts at least @ref MIN_DURATION.
 ///
 /// Limits: the poses of a cartesian trajectory must be in the robot base
 /// frame (its @c frame is the robot id; @c Mission::requireTrajectory moves
@@ -148,28 +144,46 @@ public:
 private:
 
     // -------------------------------------------------------------------------
-    /// Rest-to-rest curve of degree 5 from 0 to 1.
+    /// Smooth curve from 0 to 1 that starts and ends at zero speed and zero
+    /// acceleration (a polynomial of degree 5, "quintic").
     // -------------------------------------------------------------------------
     [[nodiscard]] static double quintic(double p_tau);
 
+    // -------------------------------------------------------------------------
     /// Checks the trajectory, finds the joints and the link once.
+    // -------------------------------------------------------------------------
     bool prepare(Robot const& p_robot, Trajectory p_trajectory);
+
+    // -------------------------------------------------------------------------
     /// Starts the move to waypoint @ref m_cursor; false stops the replay.
+    // -------------------------------------------------------------------------
     bool begin(Robot const& p_robot);
+
+    // -------------------------------------------------------------------------
     /// Joint targets now (where the commanded joints are going).
+    // -------------------------------------------------------------------------
     [[nodiscard]] std::vector<double> command(Robot const& p_robot) const;
+
+    // -------------------------------------------------------------------------
     /// Inverse kinematics from a joint vector; false when it fails.
+    // -------------------------------------------------------------------------
     bool solve(Robot const& p_robot,
                Pose const& p_pose,
                std::vector<double> const& p_from,
                std::vector<double>& p_result) const;
+
+    // -------------------------------------------------------------------------
     /// Duration of a move from @ref m_start to @ref m_goal.
-    [[nodiscard]] double durationOf(Robot const& p_robot,
-                                    std::optional<Seconds> p_asked) const;
-    /// Sends targets, inside the joint limits.
-    static void apply(Robot& p_robot, std::vector<double> const& p_positions);
+    // -------------------------------------------------------------------------
+    [[nodiscard]] Seconds durationOf(Robot const& p_robot,
+                                     std::optional<Seconds> p_asked) const;
+
+    // -------------------------------------------------------------------------
     /// Ends the replay with an error.
+    // -------------------------------------------------------------------------
     void fail(std::string p_error);
+
+private:
 
     /// The trajectory being played.
     Trajectory m_trajectory;
@@ -179,20 +193,30 @@ private:
     std::vector<std::vector<std::pair<JointId, double>>> m_seeds;
     /// Link moved by a cartesian trajectory.
     std::string m_link;
-    /// Joints at the start and at the end of the move.
+    /// Joints at the start of the move.
     std::vector<double> m_start;
+    /// Joints at the end of the move.
     std::vector<double> m_goal;
-    /// Link at the start and at the end of a linear move.
+    /// Link at the start of a linear move.
     Pose m_from{};
+    /// Link at the end of a linear move.
     Pose m_to{};
     /// The current move follows a straight line of the link.
     bool m_linear = false;
-    double m_time = 0.0;
-    double m_duration = 0.0;
+    /// Time since the start of the move (s).
+    Seconds m_time{ 0.0 };
+    /// Duration of the move (s).
+    Seconds m_duration{ 0.0 };
+    /// A replay runs.
     bool m_playing = false;
+    /// The replay goes through all the waypoints (@ref play), not one
+    /// (@ref goTo).
     bool m_sequence = false;
+    /// After the last waypoint, go back to the first.
     bool m_loop = false;
+    /// Waypoint the robot goes to, or -1.
     int m_cursor = -1;
+    /// Why the last command failed (see @ref getError).
     std::string m_error;
 };
 

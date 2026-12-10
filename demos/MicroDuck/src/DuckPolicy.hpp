@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "DuckDriver.hpp"
+
 #include "RobotIK/Common/Math.hpp"
 
 #include <array>
@@ -15,6 +17,11 @@
 #include <span>
 #include <string>
 #include <vector>
+
+namespace policy_support
+{
+class Session;
+}
 
 // ****************************************************************************
 /// What the walking policy expects, read from walk.yaml (written by
@@ -25,10 +32,11 @@ struct DuckContract
 {
     std::vector<std::string> joints;
     std::vector<double> kp;
-    /// Derivative gain of the position actuator. Zero: viscosity is @ref
-    /// damping.
+    /// Motor resistance to changes in position error. When zero, @ref damping
+    /// provides the resistance to speed.
     std::vector<double> kd;
-    /// Viscous joint damping (N·m·s/rad), applied by MuJoCo, not by the PD law.
+    /// Joint resistance proportional to speed (N·m·s/rad), applied by MuJoCo
+    /// rather than the motor position loop.
     std::vector<double> damping;
     std::vector<double> default_angle;
     std::vector<double> action_scale;
@@ -36,10 +44,13 @@ struct DuckContract
     std::vector<double> armature;
     /// Physics steps per policy step.
     int decimation = 4;
-    /// Physics step (s). The policy runs at 1 / (decimation * physics_step).
+    /// Physics interval in seconds. Run the learned controller after decimation
+    /// intervals, at 1 / (decimation * physics_step) Hz.
     double physics_step = 0.005;
     /// Largest |vx| (m/s), |vy| (m/s), |yaw rate| (rad/s).
-    std::array<double, 3> max_command{ 0.4, 0.3, 1.0 };
+    robotik::PlanarVelocity max_command{ robotik::LinearVelocity(0.4),
+                                         robotik::LinearVelocity(0.3),
+                                         robotik::AngularVelocity(1.0) };
 
     /// @throws std::runtime_error on a missing or inconsistent field.
     [[nodiscard]] static DuckContract load(std::filesystem::path const& p_path);
@@ -55,7 +66,9 @@ struct DuckInput
     /// IMU angular velocity in the trunk frame (rad/s).
     robotik::Vector3 angular_velocity = robotik::Vector3::ZERO;
     /// Command: forward (m/s), lateral (m/s), yaw rate (rad/s).
-    std::array<double, 3> command{};
+    robotik::PlanarVelocity command{};
+    /// Head offsets from the home posture.
+    DuckHead head{};
     /// Joint positions and velocities, policy order.
     std::span<double const> positions;
     std::span<double const> velocities;
@@ -66,11 +79,12 @@ struct DuckInput
 /// joint position offsets out. Plain C++ over ONNX Runtime; it knows nothing
 /// of the simulation.
 ///
-/// Observation (61), the order of duck-control obs.rs:
-/// gyro (3), projected gravity (3), joint position minus home (14), joint
-/// velocity (14), previous action (14), then the command block twist (3),
-/// head (4, zeros) and body (6, zeros: x, y, z, roll, pitch, yaw).
-/// Target of joint i: action_i * action_scale_i + default_angle_i.
+/// The 61 input values follow the order in duck-control obs.rs:
+/// - gyroscope: 3 values; gravity direction in robot coordinates: 3;
+/// - joint position minus home position: 14; joint speed: 14;
+/// - previous action: 14; movement command: 3;
+/// - head: 4 zeros; body: 6 zeros, for x, y, z, roll, pitch and yaw.
+/// For joint i, the target is action_i * action_scale_i + default_angle_i.
 // ****************************************************************************
 class DuckPolicy
 {
@@ -93,8 +107,7 @@ public:
 
 private:
 
-    struct Onnx;
-    std::unique_ptr<Onnx> m_onnx;
+    std::unique_ptr<policy_support::Session> m_onnx;
     DuckContract m_contract;
     std::vector<float> m_observation;
     std::vector<float> m_actions;

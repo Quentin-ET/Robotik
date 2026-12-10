@@ -6,8 +6,9 @@
 // See LICENSING.md for details.
 
 /// @file RoboticCell.hpp
-/// A robot cell: several robots and objects sharing one physics, and the
-/// true state of this world.
+/// Runs the robots and objects in one work area, with shared physics. It stores
+/// their actual positions. A Mission adds the decisions and work for the
+/// robots.
 ///
 /// A *cell* is the place where robots work, as in a factory (see
 /// doc/reference/glossary.md). This class is the physical part only: what
@@ -28,9 +29,9 @@
 ///   throws @c std::invalid_argument (methods that start with @c require).
 #pragma once
 
+#include "RobotIK/Backends/External/ExternalWorld.hpp"
 #include "RobotIK/Backends/Mujoco/MujocoBackend.hpp"
 #include "RobotIK/Cell/CellDesc.hpp"
-#include "RobotIK/Cell/Grasp/GraspModel.hpp"
 #include "RobotIK/Common/Condition.hpp"
 #include "RobotIK/Common/Random.hpp"
 #include "RobotIK/Hal/Clock.hpp"
@@ -52,6 +53,8 @@ class World;
 namespace robotik
 {
 
+class GraspModel;  // Cell/Grasp/GraspModel.hpp, private to the core
+class HeldObjects; // Cell/Grasp/GraspModel.hpp, private to the core
 class Kinematics;
 class MujocoBackend;
 
@@ -64,20 +67,18 @@ struct Shape;
 /// Robots and objects in one world, with one physics, replayable from a
 /// seed.
 ///
-/// Why: a robot alone (@ref RobotRuntime) knows its joints and its sensors;
-/// a cell adds the objects to take, the floor, the shared physics, the way a
-/// gripper holds an object, and the true state of all of it to measure a
-/// result. It decides nothing: a @ref Mission runs a job on it.
+/// A cell adds objects, a floor and shared physics to its robots. It also
+/// manages held objects and stores actual positions for result measurements. It
+/// does not choose the robot work. A @ref Mission makes those decisions.
 ///
 /// When: a mission builds one; a program that only wants robots and
 /// objects moving in a physics, without a job, uses it alone.
 ///
-/// How: the constructor builds the robots, their devices and the entities
-/// of the description; @ref connect then builds the physics (after a
-/// scenario logic tuned @ref physicsOptions or plugged its own backend).
-/// Each @ref step runs, in this order: the safe state of failed actuators,
-/// the physics (one step for all the robots), the bodies copied to their
-/// entities, the sensors, the grasps, the contacts.
+/// The constructor creates robots, devices and world objects from the
+/// description. Call @ref connect after the scenario logic selects its physics
+/// settings or driver. Each step first makes failed devices safe. It then
+/// advances the shared physics, updates visible objects, reads sensors, updates
+/// held objects and records contacts.
 ///
 /// Guarantees: the same description and the same seed give the same world.
 /// Limits: no controller, no skill, no belief here (see @ref Mission).
@@ -129,8 +130,9 @@ public:
 
     // -------------------------------------------------------------------------
     /// Starts a new episode: robots at home, sensors seeded, props and
-    /// actors placed (shifted by the seed when the description asks), the
-    /// clock at zero.
+    /// actors placed (where another simulator puts them, see @ref external,
+    /// else shifted by the seed when the description asks), the clock at
+    /// zero.
     /// @param p_seed Derives the layout ("world") and the sensor noise (one
     ///   stream per sensor name).
     // -------------------------------------------------------------------------
@@ -149,25 +151,57 @@ public:
         m_clock = &p_clock;
     }
 
+    // -------------------------------------------------------------------------
+    /// Gives the hour at the start of each run of the simulated clock (the
+    /// @c clock: section of a scenario). A clock given by @ref useClock
+    /// keeps its own hour (a @ref SteadyClock reads the computer).
+    /// @param p_time Time since midnight, e.g. @c parseTimeOfDay("09:40").
+    // -------------------------------------------------------------------------
+    void setStartOfDay(Seconds p_time)
+    {
+        m_simulated_clock.setStartOfDay(p_time);
+    }
+
     // --- The robots ----------------------------------------------------------
 
-    /// @return The first robot of the world file, as its skills see it.
+    // -------------------------------------------------------------------------
+    /// The robot of a cell that has one, as its skills see it. A cell with
+    /// several robots has no implicit one: name it with @ref requireRobot.
+    /// @return The only robot.
+    /// @throws std::logic_error when the cell has several robots.
+    // -------------------------------------------------------------------------
     [[nodiscard]] Robot& robot()
     {
-        return m_robot->robot();
+        return runtime().robot();
     }
 
-    /// @return The first robot, read only.
+    /// @copydoc robot()
     [[nodiscard]] Robot const& robot() const
     {
-        return m_robot->robot();
+        return onlyRuntime().robot();
     }
 
-    /// @return The robot of entity @p p_id, as its skills see it, or null.
-    [[nodiscard]] Robot* robot(std::string_view p_id);
+    // -------------------------------------------------------------------------
+    /// @param p_id Robot entity id, written in C++ (@c "left").
+    /// @return The robot, as its skills see it.
+    /// @throws std::invalid_argument when the cell has no such robot.
+    // -------------------------------------------------------------------------
+    [[nodiscard]] Robot& requireRobot(std::string_view p_id)
+    {
+        return requireRuntime(p_id).robot();
+    }
 
-    /// @copydoc robot(std::string_view)
-    [[nodiscard]] Robot const* robot(std::string_view p_id) const;
+    /// @copydoc requireRobot(std::string_view)
+    [[nodiscard]] Robot const& requireRobot(std::string_view p_id) const
+    {
+        return requireRuntime(p_id).robot();
+    }
+
+    /// @return The robot of entity @p p_id (an id read in a file), or null.
+    [[nodiscard]] Robot* findRobot(std::string_view p_id);
+
+    /// @copydoc findRobot(std::string_view)
+    [[nodiscard]] Robot const* findRobot(std::string_view p_id) const;
 
     /// @return Every robot as its skills see it, read only, in world file
     ///   order (the first is @ref robot()).
@@ -176,24 +210,38 @@ public:
         return m_robot_views;
     }
 
-    /// @return What runs the first robot: its true base, its backend, its
-    ///   entities, its writable sensors (see @ref RobotRuntime).
+    // -------------------------------------------------------------------------
+    /// What runs the robot of a cell that has one: its true base, its
+    /// backend, its entities, its writable sensors (see @ref RobotRuntime).
+    /// @throws std::logic_error when the cell has several robots: name one
+    ///   with @ref requireRuntime.
+    // -------------------------------------------------------------------------
     [[nodiscard]] RobotRuntime& runtime()
     {
-        return *m_robot;
+        return const_cast<RobotRuntime&>(std::as_const(*this).onlyRuntime());
     }
 
     /// @copydoc runtime()
     [[nodiscard]] RobotRuntime const& runtime() const
     {
-        return *m_robot;
+        return onlyRuntime();
     }
 
-    /// @return What runs robot @p p_id, or null.
-    [[nodiscard]] RobotRuntime* runtime(std::string_view p_id);
+    // -------------------------------------------------------------------------
+    /// @param p_id Robot entity id, written in C++ (@c "left").
+    /// @return What runs the robot.
+    /// @throws std::invalid_argument when the cell has no such robot.
+    // -------------------------------------------------------------------------
+    [[nodiscard]] RobotRuntime& requireRuntime(std::string_view p_id);
 
-    /// @copydoc runtime(std::string_view)
-    [[nodiscard]] RobotRuntime const* runtime(std::string_view p_id) const;
+    /// @copydoc requireRuntime(std::string_view)
+    [[nodiscard]] RobotRuntime const& requireRuntime(std::string_view p_id) const;
+
+    /// @return What runs robot @p p_id (an id read in a file), or null.
+    [[nodiscard]] RobotRuntime* findRuntime(std::string_view p_id);
+
+    /// @copydoc findRuntime(std::string_view)
+    [[nodiscard]] RobotRuntime const* findRuntime(std::string_view p_id) const;
 
     /// @return What runs every robot, in world file order.
     [[nodiscard]] std::vector<std::unique_ptr<RobotRuntime>> const& runtimes()
@@ -213,11 +261,36 @@ public:
         return *m_resources;
     }
 
-    /// @return First camera of the robots, or null.
-    [[nodiscard]] Camera* camera();
+    /// @copydoc getResources()
+    [[nodiscard]] ResourceManager const& getResources() const
+    {
+        return *m_resources;
+    }
 
-    /// @copydoc camera()
-    [[nodiscard]] Camera const* camera() const;
+    // -------------------------------------------------------------------------
+    /// The devices fixed to the cell (world file @c cell:), as a robot
+    /// without joints and with the id @c cell: a camera above the table, a
+    /// speaker of the hall. Their resources are @c cell.<device>. It is not
+    /// in @ref robots(): a skill reads it through @c CellContext::devices.
+    ///
+    /// A plugin adds its own devices here in its setup, as on a robot:
+    /// @code
+    /// robotik::Camera const& top = p_mission.cell().getDevices().robot()
+    ///     .requireSensor<robotik::Camera>("top_camera");
+    /// @endcode
+    /// @return What runs the devices of the cell; always there, without
+    ///   devices when the world declares none.
+    // -------------------------------------------------------------------------
+    [[nodiscard]] RobotRuntime& getDevices()
+    {
+        return *m_devices;
+    }
+
+    /// @copydoc getDevices()
+    [[nodiscard]] RobotRuntime const& getDevices() const
+    {
+        return *m_devices;
+    }
 
     // --- Ground truth: for metrics, assertions, RL rewards; never for skills -
 
@@ -237,10 +310,11 @@ public:
     [[nodiscard]] Pose requirePose(std::string_view p_reference) const;
 
     // -------------------------------------------------------------------------
-    /// Asks a world query from C++: one of the cell (@c distance,
-    /// @c inside, @c on, @c touching, @c collision_count, @c pose_error,
-    /// @c orientation_error, @c tool_is_attached, @c joint_limits_respected,
-    /// @c holding, @c base_error) or one added by @ref addQuery.
+    /// Read a named measurement of the actual world. Built-in queries include
+    /// @c distance, @c inside, @c on, @c touching and @c collision_count. Other
+    /// queries are @c pose_error, @c orientation_error, @c tool_is_attached,
+    /// @c joint_limits_respected, @c holding and @c base_error.
+    /// @ref addQuery can add project queries.
     ///
     /// @code
     /// bool const done = cell.requireQuery("inside", { "red_cube", "box" }) == 1.0;
@@ -258,16 +332,13 @@ public:
 
     // -------------------------------------------------------------------------
     /// Truth: the entity a gripper holds. A skill only knows that the cup
-    /// holds something (@c VacuumGripper::holding) and what it says it took
-    /// (@c VacuumGripper::label).
+    /// holds something (@c VacuumGripper::isHolding) and what it says it took
+    /// (@c VacuumGripper::getLabel).
     /// @param p_gripper A gripper of a robot of the cell.
     /// @return The entity held, or an invalid id.
     // -------------------------------------------------------------------------
     [[nodiscard]] compages::world::EntityId
-    held(VacuumGripper const& p_gripper) const
-    {
-        return m_held.of(p_gripper);
-    }
+    held(VacuumGripper const& p_gripper) const;
 
     // -------------------------------------------------------------------------
     /// Adds a world query that conditions may use, e.g. a measure only a
@@ -294,8 +365,6 @@ public:
         return m_queries;
     }
 
-    /// @return Pose of entity @p p_id when the episode started (truth).
-    [[nodiscard]] Pose initialPose(std::string_view p_id) const;
 
     /// @return Peak count of simultaneous contacts (floor excluded) since
     ///   the last reset, whatever the bodies.
@@ -316,23 +385,13 @@ public:
     // -------------------------------------------------------------------------
     [[nodiscard]] Pose requireDescribedPose(std::string_view p_reference) const;
 
-    // -------------------------------------------------------------------------
-    /// Whether a prop is a body of the physics backend: its level is rigid,
-    /// or it is a box a rigid gripper may take, or a container a rigid
-    /// object may fall into (doc/reference/scenario-file.md, "Physics
-    /// fidelity"). Read from the description only.
-    /// @param p_prop An entity of the world.
-    /// @return False for anything else than a prop with a shape.
-    // -------------------------------------------------------------------------
-    [[nodiscard]] bool rigidProp(EntityDesc const& p_prop) const;
 
     // --- The scene -----------------------------------------------------------
 
     // -------------------------------------------------------------------------
-    /// Options of the physics @ref connect builds: a scenario logic may tune
-    /// them in its @c setup (a floating base, no gravity compensation, the
-    /// step and the rotors of a legged robot). The world still adds its
-    /// floor.
+    /// Change the physics settings before @ref connect builds the engine. A
+    /// scenario can choose a moving base, gravity compensation, step size and
+    /// rotor settings. The world still adds its floor.
     ///
     /// @code
     /// void Walk::setup(robotik::Mission& p_mission, robotik::SceneView*)
@@ -347,6 +406,23 @@ public:
     [[nodiscard]] MujocoOptions& physicsOptions()
     {
         return m_physics_options;
+    }
+
+    // -------------------------------------------------------------------------
+    /// The world of another simulator, for a scenario with
+    /// @c physics: { backend: external }: the host writes there what that
+    /// simulator sends, before each step and before a reset.
+    /// @return The world, or null with another backend.
+    // -------------------------------------------------------------------------
+    [[nodiscard]] ExternalWorld* external()
+    {
+        return m_external.get();
+    }
+
+    /// @copydoc external()
+    [[nodiscard]] ExternalWorld const* external() const
+    {
+        return m_external.get();
     }
 
     /// @return Entity of the Z-up frame of the world, at its origin: the
@@ -378,10 +454,12 @@ public:
         return m_clock->now();
     }
 
-    /// @return The clock of the cell (see @ref useClock).
-    [[nodiscard]] Clock const& getClock() const
+    /// @return The hour now, as the time since midnight (see
+    ///   @ref setStartOfDay): what a reception robot compares with the
+    ///   time of a meeting.
+    [[nodiscard]] Seconds getTimeOfDay() const
     {
-        return *m_clock;
+        return m_clock->getTimeOfDay();
     }
 
     /// @return What the cell was built from: robots, objects, physics.
@@ -402,11 +480,6 @@ public:
         return m_world;
     }
 
-    /// @return The rendering hooks, or null (headless).
-    [[nodiscard]] SceneView* getView() const
-    {
-        return m_view;
-    }
 
 private:
 
@@ -443,8 +516,11 @@ private:
     void addRigidProps(MujocoBackend& p_physics);
     /// Builds the shared MuJoCo physics and connects every robot to it.
     void connectBackend();
+    /// The runtime of the only robot; throws std::logic_error when the cell
+    /// has several robots.
+    [[nodiscard]] RobotRuntime const& onlyRuntime() const;
     /// Robot that carries @p_spec: a robot itself, the robot a tool is
-    /// mounted on, else the first robot.
+    /// mounted on, else the host robot of the physics (a body, a prop).
     [[nodiscard]] RobotRuntime const& ownerOf(EntityDesc const& p_spec) const;
     /// MuJoCo prefix of the names of robot @p_id (empty for the first).
     [[nodiscard]] std::string prefixOf(std::string_view p_id) const;
@@ -476,6 +552,8 @@ private:
     CellDesc m_desc;
     /// Options of the physics built by connectBackend (see physicsOptions).
     MujocoOptions m_physics_options;
+    /// The world of another simulator; null with another backend.
+    std::shared_ptr<ExternalWorld> m_external;
     /// Rendering hooks, or null.
     SceneView* m_view = nullptr;
     /// One for all the robots of the world.
@@ -486,8 +564,11 @@ private:
     std::vector<RobotRuntime const*> m_runtime_views;
     /// The robots as the skills see them, read only, for @ref robots().
     std::vector<Robot const*> m_robot_views;
-    /// The first robot.
+    /// The host robot: its backend steps the physics that every robot
+    /// shares (internal; the API has no implicit robot).
     RobotRuntime* m_robot = nullptr;
+    /// The devices fixed to the cell: a robot without joints nor backend.
+    std::unique_ptr<RobotRuntime> m_devices;
     /// Z-up frame of the world entities (Compages is Y-up).
     compages::world::Entity m_frame;
     /// One per world entity, in file order (a tool in storage has none).
@@ -504,7 +585,7 @@ private:
     /// How the grippers hold objects, one model per level in use.
     std::vector<std::unique_ptr<GraspModel>> m_grasps;
     /// The entity each gripper holds (truth, written by the grasp models).
-    HeldObjects m_held;
+    std::unique_ptr<HeldObjects> m_held;
     /// The default clock: the time of the physics.
     SimulatedClock m_simulated_clock;
     /// The clock of the cell: @ref m_simulated_clock or the one of

@@ -6,32 +6,30 @@
 // See LICENSING.md for details.
 
 /// @file PersonTracker.hpp
-/// Gives each person seen by a camera a number that stays the same from one
-/// image to the next, and a position on the floor that does not jump.
+/// Matches people seen in successive images, so the robot can keep an estimate
+/// of where each person is going.
 ///
-/// A person detector finds boxes in one image; it does not know that the box
-/// of this image is the same person as the box of the image before. The
-/// tracker makes this link: it predicts where each known person is now,
-/// matches the new boxes to these predictions, and keeps a person for a time
-/// when nobody sees it (a person behind another one). The method is the one
-/// of ByteTrack (Zhang et al., 2022), on the floor plane instead of the
-/// image: see doc/concepts/09-perceiving-people.md.
+/// A person detector finds boxes in each image. The tracker links these boxes
+/// across images. It predicts each person position, matches new boxes to those
+/// predictions, and keeps missing people briefly when they are hidden. The
+/// method follows ByteTrack (Zhang et al., 2022), using floor coordinates
+/// instead of image coordinates. See doc/concepts/09-perceiving-people.md.
 ///
 /// @par Contract
-/// - Promises: a confirmed track keeps its id while it is matched at least
-///   once in @ref PersonTracker::Settings::lost_after; ids are never used
-///   twice; a detection matched to a confirmed track gets its @c id and a
-///   filtered @c position, the others get @c id = -1.
-/// - Expects: detections labelled @ref PERSON_LABEL, after the stages that
-///   give them a box and, when the camera has one, a depth
-///   (@ref DepthEstimator). The camera pose of @ref Detections is in the
-///   frame of the beliefs, z up.
-/// - Limits: the matching is greedy (nearest pairs first), not the
-///   Hungarian method: it is the same when people are more than a gate
-///   apart. No appearance: two people who cross close may swap their ids.
+/// - Identity: a confirmed person keeps the same id while seen at least once
+/// within @ref PersonTracker::Settings::lost_after. Ids are never reused.
+/// Matched detections receive that id and a smoothed @c position. Others
+/// receive @c id = -1.
+/// - Input: detections use @ref PERSON_LABEL and have image boxes. @ref
+/// DepthEstimator adds depth when available. The camera position in @ref
+/// Detections uses the coordinates of the robot estimates, with Z up.
+/// - Limits: match the nearest pairs first instead of solving a full assignment
+/// problem with the Hungarian method. The results agree when people are farther
+/// apart than the matching limit. Appearance is not used. People crossing close
+/// together may exchange ids.
 #pragma once
 
-#include "RobotIK/Autonomy/Perception/Detector.hpp"
+#include "RobotIK/Autonomy/Perception/CameraDetector.hpp"
 
 #include <array>
 #include <cstdint>
@@ -45,25 +43,23 @@ namespace robotik
 // ****************************************************************************
 /// A stage of the @ref PerceptionPipeline that tracks the people.
 ///
-/// Why: the robot must know that the person who comes to the desk is the
-/// person it greeted at the door, and how fast this person comes. When: put
-/// it after the person detector and the @ref DepthEstimator. How: each frame,
-/// for each detection of a person, it finds a point on the floor (the depth,
-/// or the height of the box when the depth is missing or too far), then
-/// matches these points to the tracks in two passes, as ByteTrack: first the
-/// sure detections, then the unsure ones with the tracks left. A constant
-/// velocity Kalman filter smooths each track. @ref WorldModel::update then
-/// makes the belief @c person_<id> of each tracked detection.
+/// The robot needs to recognise the person it greeted earlier and estimate how
+/// fast that person is approaching. Add this stage after the person detector
+/// and @ref DepthEstimator. For each person, estimate a floor position from the
+/// depth image. Use the box height when depth is missing or too far away. Match
+/// reliable detections first, then less reliable ones to remaining tracks. A
+/// Kalman filter smooths the estimated positions and speeds. @ref
+/// Beliefs::update saves each result as @c person_<id>.
 ///
 /// @code
 /// robotik::PerceptionPipeline pipeline;
 /// pipeline.add<MyPersonDetector>();               // boxes labelled "person"
 /// pipeline.add<robotik::DepthEstimator>(3);
 /// pipeline.add<robotik::PersonTracker>();
-/// world_model.update(pipeline.process(frame));   // person_1, person_2 ...
+/// beliefs.update(pipeline.process(frame));   // person_1, person_2 ...
 /// @endcode
 // ****************************************************************************
-class PersonTracker final: public Detector
+class PersonTracker final: public CameraDetector
 {
 public:
 
@@ -79,25 +75,26 @@ public:
         /// A detection less sure than this is ignored.
         float low_confidence = 0.1F;
         /// Largest distance between a prediction and its detection (m).
-        double gate = 1.0;
+        Length gate{ 1.0 };
         /// Number of matches before a track gets an id.
         std::uint32_t confirm_after = 3U;
         /// Time without a match before a track is dropped.
         Seconds lost_after{ 1.0 };
         /// Height of a person, for the distance from the box height (m).
-        double person_height = 1.7;
+        Length person_height{ 1.7 };
         /// Beyond this depth (m), the depth of the camera is noisy: the
         /// height of the box gives the distance too, and the two are mixed.
-        double depth_range = 5.0;
+        Length depth_range{ 5.0 };
         /// Random walk of the speed of a person (m/s per s^1/2): how fast a
         /// person may change speed.
         double acceleration_noise = 1.0;
         /// Noise of a measured position (m).
-        double measure_noise = 0.1;
+        Length measure_noise{ 0.1 };
     };
 
     // ************************************************************************
-    /// One person followed in time, in the frame of the beliefs.
+    /// One person followed in time, in the frame of the beliefs: what a
+    /// reader of the tracker needs. The state of the filter is private.
     // ************************************************************************
     struct Track
     {
@@ -105,22 +102,17 @@ public:
         int id = 0;
         /// Filtered position on the floor (m); z is the last measured one.
         Vector3 position = Vector3::ZERO;
-        /// Filtered velocity on the floor (m/s).
-        Vector3 velocity = Vector3::ZERO;
-        /// Covariances of (position, velocity) along x and along y.
-        std::array<double, 3> cov_x{ 1.0, 0.0, 1.0 };
-        std::array<double, 3> cov_y{ 1.0, 0.0, 1.0 };
+        /// Filtered velocity on the floor.
+        Vector3mps velocity = Vector3mps::ZERO;
         /// Time of the state.
         Seconds stamp{ 0.0 };
-        /// Time of the last match.
-        Seconds seen{ 0.0 };
-        /// Number of matches.
-        std::uint32_t hits = 0;
     };
 
     PersonTracker() = default;
     /// @param p_settings What the tracker assumes.
-    explicit PersonTracker(Settings const& p_settings) : m_settings(p_settings) {}
+    explicit PersonTracker(Settings const& p_settings) : m_settings(p_settings)
+    {
+    }
 
     // -------------------------------------------------------------------------
     /// Tracks the people of one frame (see the class).
@@ -148,6 +140,23 @@ public:
 
 private:
 
+    /// What the tracker keeps of a track besides its @ref Track: the
+    /// constant velocity Kalman filter and the counts that confirm it or
+    /// drop it. Same index as in @ref m_tracks.
+    struct Filter
+    {
+        /// Position (m) and velocity (m/s) along x and y, in SI.
+        Vector3 position = Vector3::ZERO;
+        Vector3 velocity = Vector3::ZERO;
+        /// Covariances of (position, velocity) along x and along y.
+        std::array<double, 3> cov_x{ 1.0, 0.0, 1.0 };
+        std::array<double, 3> cov_y{ 1.0, 0.0, 1.0 };
+        /// Time of the last match.
+        Seconds seen{ 0.0 };
+        /// Number of matches.
+        std::uint32_t hits = 0;
+    };
+
     /// A detection of a person with its point in the frame of the beliefs.
     struct Seen
     {
@@ -157,8 +166,8 @@ private:
     };
 
     /// Point of a detection in the frame of the beliefs, if it has one.
-    [[nodiscard]] std::optional<Vector3> locate(Detection const& p_detection,
-                                                Detections const& p_frame) const;
+    [[nodiscard]] std::optional<Vector3>
+    locate(Detection const& p_detection, Detections const& p_frame) const;
     /// Moves every track to @p p_stamp.
     void predict(Seconds p_stamp);
     /// Matches @p p_seen to the tracks not in @p p_taken, nearest first.
@@ -167,13 +176,17 @@ private:
                std::vector<bool>& p_used,
                bool p_confirmed_only,
                Detections& p_detections);
-    /// Corrects a track with a measured point.
-    void correct(Track& p_track, Vector3 const& p_point, Seconds p_stamp);
+    /// Corrects track @p p_index with a measured point.
+    void correct(std::size_t p_index, Vector3 const& p_point, Seconds p_stamp);
+    /// Writes the state of the filter of track @p p_index in its @ref Track.
+    void publish(std::size_t p_index);
 
     /// What the tracker assumes.
     Settings m_settings;
     /// The tracks.
     std::vector<Track> m_tracks;
+    /// The filter of each track, same index.
+    std::vector<Filter> m_filters;
     /// Next id given to a confirmed track.
     int m_next_id = 1;
 };

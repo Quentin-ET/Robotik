@@ -11,7 +11,7 @@
 
 #include "PainterScene.hpp"
 
-#include "RobotIK/Autonomy/SkillScheduler.hpp"
+#include "RobotIK/Autonomy/Skills/SkillScheduler.hpp"
 #include "RobotIK/Autonomy/Skills/MotionSkills.hpp"
 
 #include "BlackThorn/BlackThorn.hpp"
@@ -61,9 +61,9 @@ public:
         /// Longest Cartesian step (m) between two IK targets. Each target
         /// is reached in joint space: without small steps the brush draws
         /// arcs, not lines. Zero: the waypoints only.
-        double step = 0.002;
+        robotik::Length step{ 0.002 };
         /// Joint tolerance (rad) to go on to the next target.
-        double tolerance = 2e-2;
+        robotik::Radians tolerance{ 2e-2 };
     };
 
     MarkSkill(Stroke& p_stroke, Strokes p_strokes, Settings p_settings);
@@ -111,8 +111,8 @@ private:
     bool m_ready = false;
 };
 
-/// Tree actions Dip, Mark and Rinse. Each reads @c color on its
-/// blackboard.
+/// Register the Dip, Mark and Rinse tree actions. Each reads @c color from its
+/// shared tree memory.
 void registerNodes(bt::NodeFactory& p_factory,
                    robotik::SkillScheduler& p_scheduler);
 

@@ -9,14 +9,14 @@
 
 #include <limits>
 
-#include "RobotIK/Robot/Actuators.hpp"
-#include "RobotIK/Robot/RobotRuntime.hpp"
-#include "RobotIK/Autonomy/Perception/BeliefQueries.hpp"
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
-#include "RobotIK/Autonomy/SkillScheduler.hpp"
+#include "RobotIK/Autonomy/BeliefQueries.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
+#include "RobotIK/Autonomy/Skills/SkillScheduler.hpp"
 #include "RobotIK/Autonomy/Skills/MotionSkills.hpp"
 #include "RobotIK/Autonomy/Skills/SkillNodes.hpp"
+#include "RobotIK/Robot/Actuators.hpp"
+#include "RobotIK/Robot/RobotRuntime.hpp"
 
 #include "Compages/World/World.hpp"
 
@@ -31,17 +31,20 @@ class CountdownSkill final: public robotik::Skill
 {
 public:
 
+    // -----------------------------------------------------------------------------
     explicit CountdownSkill(int p_ticks, Status p_end = Status::SUCCESS)
         : m_ticks(p_ticks), m_end(p_end)
     {
     }
 
+    // -----------------------------------------------------------------------------
     void reset() override
     {
         m_left = m_ticks;
         ++resets;
     }
 
+    // -----------------------------------------------------------------------------
     Status tick(robotik::RobotContext&, robotik::Seconds) override
     {
         ++ticks;
@@ -54,6 +57,7 @@ public:
                    : m_end;
     }
 
+    // -----------------------------------------------------------------------------
     void cancel(robotik::RobotContext&) override
     {
         ++cancels;
@@ -75,18 +79,22 @@ class SlowStopSkill final: public robotik::Skill
 {
 public:
 
+    // -----------------------------------------------------------------------------
     explicit SlowStopSkill(int p_ticks) : m_ticks(p_ticks) {}
 
+    // -----------------------------------------------------------------------------
     Status tick(robotik::RobotContext&, robotik::Seconds) override
     {
         return Status::RUNNING;
     }
 
+    // -----------------------------------------------------------------------------
     void cancel(robotik::RobotContext&) override
     {
         m_left = m_ticks;
     }
 
+    // -----------------------------------------------------------------------------
     Status stopping(robotik::RobotContext&, robotik::Seconds) override
     {
         ++stops;
@@ -106,9 +114,10 @@ class SchedulerTest: public ::testing::Test
 {
 protected:
 
+    // -----------------------------------------------------------------------------
     SchedulerTest()
-        : robot(world, assetFile("robotik.robots.simple_revolute_robot")),
-          context{ robot.robot(), beliefs, {}, robotik::Seconds(0.01) },
+        : robot(world, repoFile("tests/data/robots/simple_revolute_robot.urdf")),
+          context{ { beliefs, {}, robotik::Seconds(0.01) }, robot.robot() },
           skills(robot.getResources())
     {
         robot.getResources().add("arm");
@@ -116,6 +125,7 @@ protected:
         robot.getResources().add("camera");
     }
 
+    // -----------------------------------------------------------------------------
     robotik::SkillSpec
     describe(std::string p_name,
              std::vector<robotik::ResourceRequirement> p_resources,
@@ -128,11 +138,13 @@ protected:
         return description;
     }
 
+    // -----------------------------------------------------------------------------
     robotik::ResourceRequirement arm() const
     {
         return robot.robot().getResources().require("arm");
     }
 
+    // -----------------------------------------------------------------------------
     void update(int p_times = 1)
     {
         for (int i = 0; i < p_times; ++i)
@@ -144,11 +156,22 @@ protected:
 
     compages::world::World world;
     robotik::RobotRuntime robot;
-    robotik::WorldModel beliefs;
+    robotik::Beliefs beliefs;
     robotik::RobotContext context;
     robotik::SkillScheduler skills;
 };
 
+// -----------------------------------------------------------------------------
+TEST_F(SchedulerTest, RequestsASkillByItsName)
+{
+    auto const id = skills.add<CountdownSkill>(describe("Move", { arm() }), 3);
+    robotik::RunId const run = skills.request("Move");
+    EXPECT_EQ(run.skill, id);
+    EXPECT_EQ(skills.state(id), SkillState::Waiting);
+    EXPECT_EQ(skills.request("NoSuchSkill"), robotik::NO_RUN);
+}
+
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, RunsUntilSuccessAndReleases)
 {
     auto const id = skills.add<CountdownSkill>(describe("Move", { arm() }), 3);
@@ -158,14 +181,15 @@ TEST_F(SchedulerTest, RunsUntilSuccessAndReleases)
     EXPECT_EQ(skills.state(id), SkillState::Waiting);
     update();
     EXPECT_EQ(skills.state(id), SkillState::Running);
-    EXPECT_EQ(robot.getResources().owner(arm().id), id);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), id);
     update(2);
     EXPECT_EQ(skills.state(id), SkillState::Succeeded);
-    EXPECT_EQ(robot.getResources().owner(arm().id), robotik::NO_OWNER);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), robotik::NO_OWNER);
     ASSERT_EQ(skills.trace().size(), 1U);
     EXPECT_EQ(skills.trace()[0].state, SkillState::Succeeded);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, BusyResourceMakesWait)
 {
     auto const first = skills.add<CountdownSkill>(describe("A", { arm() }), 3);
@@ -195,6 +219,7 @@ TEST_F(SchedulerTest, BusyResourceMakesWait)
     EXPECT_TRUE(succeeded);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, SharedResourcesRunTogether)
 {
     auto const camera = robot.getResources().require("camera", Access::Shared);
@@ -207,6 +232,7 @@ TEST_F(SchedulerTest, SharedResourcesRunTogether)
     EXPECT_EQ(skills.state(b), SkillState::Running);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, HigherPriorityPreempts)
 {
     auto const low =
@@ -224,6 +250,7 @@ TEST_F(SchedulerTest, HigherPriorityPreempts)
     EXPECT_EQ(skills.state(stop), SkillState::Running);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, PreemptedSkillResumes)
 {
     auto const low =
@@ -239,6 +266,7 @@ TEST_F(SchedulerTest, PreemptedSkillResumes)
     EXPECT_EQ(static_cast<CountdownSkill&>(skills.skill(low)).resets, 2);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, PreemptedSkillThatMustNotWaitIsCancelled)
 {
     auto description = describe("Low", { arm() }, 10);
@@ -254,6 +282,7 @@ TEST_F(SchedulerTest, PreemptedSkillThatMustNotWaitIsCancelled)
     EXPECT_EQ(skills.reason(low), SkillReason::Preempted);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, NonCancellableIsNotPreempted)
 {
     auto description = describe("Critical", { arm() }, 0);
@@ -269,6 +298,7 @@ TEST_F(SchedulerTest, NonCancellableIsNotPreempted)
     EXPECT_EQ(skills.state(urgent), SkillState::Waiting);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, PreemptionIsAllOrNothing)
 {
     // Wave holds the arm and may be preempted; Hold keeps the gripper and
@@ -298,9 +328,10 @@ TEST_F(SchedulerTest, PreemptionIsAllOrNothing)
     EXPECT_EQ(skills.blocker(wave), robotik::NO_RESOURCE);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, LeaseOutsideTheSchedulerIsNotPreempted)
 {
-    // A shared lease taken by the scenario logic is not a skill.
+    // A reservation made by scenario logic is not owned by a skill.
     robotik::ResourceLease logic = robot.getResources().acquire(
         { robot.getResources().require("camera", robotik::Access::Shared) });
     ASSERT_TRUE(logic);
@@ -313,6 +344,7 @@ TEST_F(SchedulerTest, LeaseOutsideTheSchedulerIsNotPreempted)
     EXPECT_EQ(skills.reason(urgent), SkillReason::Busy);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, LostResourceAbortsTheRun)
 {
     auto const id =
@@ -331,6 +363,7 @@ TEST_F(SchedulerTest, LostResourceAbortsTheRun)
     EXPECT_EQ(skills.reason(id), SkillReason::Unavailable);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, PreconditionWaitsOrFails)
 {
     bool ready = false;
@@ -355,6 +388,7 @@ TEST_F(SchedulerTest, PreconditionWaitsOrFails)
     EXPECT_EQ(skills.state(a), SkillState::Succeeded);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, CancelIsCooperative)
 {
     auto const id =
@@ -366,9 +400,10 @@ TEST_F(SchedulerTest, CancelIsCooperative)
     update();
     EXPECT_EQ(skills.state(id), SkillState::Cancelled);
     EXPECT_EQ(skills.reason(id), SkillReason::Cancelled);
-    EXPECT_EQ(robot.getResources().owner(arm().id), robotik::NO_OWNER);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), robotik::NO_OWNER);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, ResourcesHeldWhileStopping)
 {
     auto const slow =
@@ -380,7 +415,7 @@ TEST_F(SchedulerTest, ResourcesHeldWhileStopping)
     skills.request(next);
     update(); // preempted: stopping 1/3, the arm stays held
     EXPECT_EQ(skills.state(slow), SkillState::Stopping);
-    EXPECT_EQ(robot.getResources().owner(arm().id), slow);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), slow);
     EXPECT_EQ(skills.state(next), SkillState::Waiting);
     EXPECT_EQ(skills.reason(next), SkillReason::Preempting);
     update(2); // stopping 2/3, then 3/3: safe, the arm goes to Next
@@ -388,9 +423,10 @@ TEST_F(SchedulerTest, ResourcesHeldWhileStopping)
     EXPECT_EQ(skills.state(slow), SkillState::Waiting);
     EXPECT_EQ(skills.reason(slow), SkillReason::Busy);
     EXPECT_EQ(skills.state(next), SkillState::Running);
-    EXPECT_EQ(robot.getResources().owner(arm().id), next);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), next);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, StopTimeoutForcesTheEnd)
 {
     auto description = describe("Slow", { arm() }, 0);
@@ -404,9 +440,10 @@ TEST_F(SchedulerTest, StopTimeoutForcesTheEnd)
     update(); // 0.03 s > 0.025 s
     EXPECT_EQ(skills.state(slow), SkillState::Cancelled);
     EXPECT_TRUE(skills.trace().back().forced);
-    EXPECT_EQ(robot.getResources().owner(arm().id), robotik::NO_OWNER);
+    EXPECT_EQ(robot.getResources().getOwner(arm().id), robotik::NO_OWNER);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, UrgentSkillDoesNotWaitForStopping)
 {
     auto const slow =
@@ -425,10 +462,10 @@ TEST_F(SchedulerTest, UrgentSkillDoesNotWaitForStopping)
     EXPECT_EQ(skills.state(stop), SkillState::Running);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, TwoRequestsAreTwoRuns)
 {
-    auto const id =
-        skills.add<CountdownSkill>(describe("Move", { arm() }), 2);
+    auto const id = skills.add<CountdownSkill>(describe("Move", { arm() }), 2);
     robotik::RunId const first = skills.request(id);
     robotik::RunId const second = skills.request(id);
     EXPECT_NE(first, second);
@@ -443,6 +480,7 @@ TEST_F(SchedulerTest, TwoRequestsAreTwoRuns)
     EXPECT_EQ(skills.state(first), SkillState::Succeeded);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, CancellingOneTicketKeepsTheOther)
 {
     auto const id =
@@ -465,10 +503,10 @@ TEST_F(SchedulerTest, CancellingOneTicketKeepsTheOther)
     EXPECT_EQ(skills.state(third), SkillState::Running);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, OldTicketIsUnknownAfterReset)
 {
-    auto const id =
-        skills.add<CountdownSkill>(describe("Move", { arm() }), 1);
+    auto const id = skills.add<CountdownSkill>(describe("Move", { arm() }), 1);
     robotik::RunId const old = skills.request(id);
     update(2);
     skills.reset();
@@ -478,6 +516,7 @@ TEST_F(SchedulerTest, OldTicketIsUnknownAfterReset)
     EXPECT_EQ(skills.state(old), SkillState::Idle);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, BehaviorTreeRequestsSkills)
 {
     skills.add<CountdownSkill>(describe("First", { arm() }), 2);
@@ -507,6 +546,7 @@ BehaviorTree:
     EXPECT_EQ(skills.state(skills.find("Second")), SkillState::Failed);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, TreeNodeWritesWhyItsRunEnded)
 {
     skills.add<CountdownSkill>(
@@ -514,7 +554,8 @@ TEST_F(SchedulerTest, TreeNodeWritesWhyItsRunEnded)
     bt::NodeFactory factory;
     robotik::registerSkills(factory, skills);
     auto board = std::make_shared<bt::Blackboard>();
-    auto built = bt::Builder::fromText(factory, R"(
+    auto built = bt::Builder::fromText(factory,
+                                       R"(
 BehaviorTree:
   Action:
     name: Grasp
@@ -534,6 +575,7 @@ BehaviorTree:
     EXPECT_EQ(board->get<std::string>("Grasp.failure"), "countdown_over");
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, AConditionOnTheBeliefsStopsItsBranch)
 {
     // A greeting that lasts long: it runs while the person comes, it is
@@ -546,10 +588,13 @@ TEST_F(SchedulerTest, AConditionOnTheBeliefsStopsItsBranch)
         "(and (approaching ${person}) (not (memory greeted)))"
     };
     ASSERT_TRUE(robotik::registerConditions(
-        factory, texts, robotik::beliefVocabulary(context),
+        factory,
+        texts,
+        robotik::beliefVocabulary(context),
         [this] { return robotik::beliefMetrics(context); }));
     auto board = std::make_shared<bt::Blackboard>();
-    auto built = bt::Builder::fromText(factory, R"yaml(
+    auto built = bt::Builder::fromText(factory,
+                                       R"yaml(
 BehaviorTree:
   ReactiveSequence:
     children:
@@ -570,8 +615,8 @@ BehaviorTree:
     for (int i = 0; i < 5; ++i)
     {
         beliefs.observePerson("woman", { x, 0.0, 0.0 }, 1.0F, context.time);
-        EXPECT_EQ(tree->tick(), i == 0 ? bt::Status::FAILURE
-                                       : bt::Status::RUNNING)
+        EXPECT_EQ(tree->tick(),
+                  i == 0 ? bt::Status::FAILURE : bt::Status::RUNNING)
             << "tick " << i;
         update();
         x -= 1.0 * context.dt.value();
@@ -591,6 +636,7 @@ BehaviorTree:
     EXPECT_EQ(beliefs.recall("greeted"), 1.0);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, AConditionWithATypoOrATruthQueryIsRefused)
 {
     bt::NodeFactory factory;
@@ -612,6 +658,7 @@ TEST_F(SchedulerTest, AConditionWithATypoOrATruthQueryIsRefused)
         robotik::registerConditions(factory, good, vocabulary, metrics));
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, EachRunKeepsWhatTheSkillSaidWhenItFailed)
 {
     auto const id = skills.add<CountdownSkill>(
@@ -637,6 +684,7 @@ TEST_F(SchedulerTest, EachRunKeepsWhatTheSkillSaidWhenItFailed)
     EXPECT_EQ(skills.failure(first).code, "countdown_over");
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, ACompositeSkillPassesOnTheFailureOfItsChild)
 {
     /// Moves to a joint that the robot does not have, as a child.
@@ -644,6 +692,7 @@ TEST_F(SchedulerTest, ACompositeSkillPassesOnTheFailureOfItsChild)
     {
     public:
 
+        // -----------------------------------------------------------------------------
         Status tick(robotik::RobotContext& p_context,
                     robotik::Seconds p_dt) override
         {
@@ -653,7 +702,8 @@ TEST_F(SchedulerTest, ACompositeSkillPassesOnTheFailureOfItsChild)
 
     private:
 
-        robotik::MoveJointSkill m_child{ "no_such_joint", 0.0 };
+        robotik::MoveJointSkill m_child{ "no_such_joint",
+                                         robotik::Radians(0.0) };
     };
     auto const id = skills.add<Outer>(describe("Outer", {}));
     robotik::RunId const run = skills.request(id);
@@ -668,6 +718,7 @@ class PushJointSkill final: public robotik::Skill
 {
 public:
 
+    // -----------------------------------------------------------------------------
     Status tick(robotik::RobotContext& p_context, robotik::Seconds) override
     {
         p_context.robot.getJoints().moveTo(0, 0.3);
@@ -680,14 +731,16 @@ class GuardedJoints: public ::testing::Test
 {
 protected:
 
+    // -----------------------------------------------------------------------------
     GuardedJoints()
-        : robot(world, assetFile("robotik.robots.simple_revolute_robot")),
-          context{ robot.robot(), beliefs, {}, robotik::Seconds(0.01) },
+        : robot(world, repoFile("tests/data/robots/simple_revolute_robot.urdf")),
+          context{ { beliefs, {}, robotik::Seconds(0.01) }, robot.robot() },
           skills(robot.getResources())
     {
         robot.addActuator<robotik::JointGroup>("body");
     }
 
+    // -----------------------------------------------------------------------------
     robotik::ResourceRequirement body() const
     {
         return robot.robot().getResources().require("body");
@@ -695,16 +748,18 @@ protected:
 
     compages::world::World world;
     robotik::RobotRuntime robot;
-    robotik::WorldModel beliefs;
+    robotik::Beliefs beliefs;
     robotik::RobotContext context;
     robotik::SkillScheduler skills;
 };
 
+// -----------------------------------------------------------------------------
 TEST_F(GuardedJoints, FreeJointIsWritable)
 {
     EXPECT_NO_THROW(robot.robot().getJoints().moveTo(0, 0.2));
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(GuardedJoints, SkillWritesUnderItsLease)
 {
     robotik::SkillSpec description;
@@ -714,9 +769,10 @@ TEST_F(GuardedJoints, SkillWritesUnderItsLease)
     skills.request(push);
     EXPECT_NO_THROW(skills.update(context));
     EXPECT_EQ(skills.state(push), SkillState::Running);
-    EXPECT_DOUBLE_EQ(robot.robot().getJoints().target(0), 0.3);
+    EXPECT_DOUBLE_EQ(robot.robot().getJoints().getTarget(0), 0.3);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(GuardedJoints, WriteToHeldJointThrows)
 {
     // The scenario logic writes after the scheduler: with a skill holding
@@ -731,6 +787,7 @@ TEST_F(GuardedJoints, WriteToHeldJointThrows)
     EXPECT_THROW(robot.robot().getJoints().hold(), std::logic_error);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(GuardedJoints, LogicLeaseBlocksSkill)
 {
     robotik::ResourceLease logic = robot.getResources().acquire({ body() });
@@ -746,6 +803,7 @@ TEST_F(GuardedJoints, LogicLeaseBlocksSkill)
     EXPECT_EQ(skills.reason(push), SkillReason::Busy);
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(GuardedJoints, SafeStateIsWrittenWhoeverHoldsTheJoints)
 {
     robotik::SkillSpec description;
@@ -759,12 +817,16 @@ TEST_F(GuardedJoints, SafeStateIsWrittenWhoeverHoldsTheJoints)
     EXPECT_NO_THROW(robot.step(robotik::Seconds(0.01)));
 }
 
+// -----------------------------------------------------------------------------
 TEST_F(SchedulerTest, MoveJointWaitsForTheJointToSlowDown)
 {
-    std::string const joint = robot.robot().getJoints().name(0);
-    robotik::MoveJointSkill settle(joint, 0.5);
+    std::string const joint = robot.robot().getJoints().getName(0);
+    robotik::MoveJointSkill settle(joint, robotik::Radians(0.5));
     robotik::MoveJointSkill pass(
-        joint, 0.5, 1e-2, std::numeric_limits<double>::infinity());
+        joint,
+        robotik::Radians(0.5),
+        robotik::Radians(1e-2),
+        robotik::AngularVelocity(std::numeric_limits<double>::infinity()));
     settle.reset();
     pass.reset();
     robot.measureJoint(

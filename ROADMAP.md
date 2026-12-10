@@ -18,10 +18,19 @@ failure; a demo or test shows it; the docs give its dependencies and limits;
 
 - [ ] Rename the accessors of the public headers to `get`/`set`/`is`/`has`/`count`
   (AGENTS.md, Style), first `include/`, then the plugins and the docs
-  (doc/reference/api/README.md). Done: `TeachPendant`, `Robot`, `RobotRuntime`. This leaves the bare names
+  (doc/reference/api/README.md). Done: every header of `include/RobotIK/Robot/`
+  (`RobotRuntime::robot()` and `StandaloneRobot::robot()/runtime()` keep
+  the words of `RoboticCell`; rename them together). Next: `Hal/`,
+  `Cell/`, `Autonomy/`, `Mission/`, `Package/`. This leaves the bare names
   of Compages on purpose. In the same pass, replace the bare `double` of a
   physical quantity in a public API by its SI type (AGENTS.md); done:
-  `TeachPendant`, `RobotRuntime::measureJoint/placeJoint`.
+  `TeachPendant`, `RobotRuntime::measureJoint/placeJoint`, `SceneView`,
+  `MicrophoneDesc::range`, `ecs::CONTAINER_WALL`, actor and story quantities,
+  perception distances, raycasts, sensor rates and noise channels, report
+  durations and mixed-joint arrival thresholds. Left in `Robot/`:
+  `VacuumGripper::getTip` (a `Vector3` that a `Pose`
+  multiplies), and the joint values of mixed kinds (`JointId` overloads,
+  `JointGroup`, `JointGains`, IK solutions), in rad or m by design.
 
 ### Execution and control
 
@@ -54,7 +63,7 @@ failure; a demo or test shows it; the docs give its dependencies and limits;
       scenario "the cup lets go of a too heavy object". Today
       `physics.fidelity: contact` is refused at load (`Scenario.cpp`).
 - [ ] `fingers` actuator with friction contact, and a common gripper
-      interface (`holding()` knows only the vacuum cup). Then remove the
+      interface (`isHolding()` knows only the vacuum cup). Then remove the
       vacuum assumptions of the core (see 19).
 - [ ] Humanoid `abstract` level: a kinematic base that follows the command,
       never falls.
@@ -87,8 +96,27 @@ failure; a demo or test shows it; the docs give its dependencies and limits;
       (`RobotPanel.cpp`).
 - [ ] Sensor panel: live readings of the IMU, range scanner and
       force/torque sensor (the World view only lists the sensors).
-- [ ] Several robots: the Joints and Teach Pendant panels show only the
-      first robot (`cell().robot()`).
+- [x] Several robots: the Joints, Teach Pendant and Cameras panels show
+      the robot chosen in the Joints panel (`UiState::robot`).
+- [x] Devices of the cell: world section `cell:` (cameras, range,
+      microphones, speakers), resources `cell.<device>`, held by a robot
+      without joints (`RoboticCell::getDevices()`, not in `robots()`).
+      `CellContext` (no robot) for the planner, the observers, the tree
+      conditions and `CellSkill` (the DualArm belt). `RoboticCell::camera()`
+      removed; `getTeamContext()` became `getCellContext()`.
+- [x] Factory: several cells (one scenario each) on one clock, joined by
+      buffers (`x.factory.yaml`, `Package/Factory.hpp`, demo FactoryLine);
+      cycle time of a line in max-plus algebra, `.flowshop` table for
+      TimedPetriNetEditor (`writeFlowshop`).
+- [ ] Factory in the simulator: open a factory file, one 3D view per cell,
+      the buffers and their levels. Today `robotik-run` only.
+- [ ] Factory with branches and several kinds of parts (columns of a
+      flowshop); `factory.cycle` for a graph of cells, not only a line.
+- [ ] Factory coordinated by a Petri net written by hand (the runtime of
+      TimedPetriNetEditor) instead of the buffer rule in C++; a command to
+      write the `.flowshop` table (`robotik-run --flowshop`).
+- [ ] A part that leaves a cell becomes an entity of the next one (today
+      the cells exchange counters).
 
 ### Build, tools and API
 
@@ -157,6 +185,11 @@ while holding a part does not open the cup.
       conditions, explanations from the capability rules.
 - [ ] 7. Other method when a capability is lost: another tool
       (`swap_tool`), another camera, or a new plan.
+
+## 🎲 Scenario families (design of 2026-12-04)
+
+Inputs, generated runs, assertions that depend on the inputs, replay of
+the failures: [ROADMAP-SCENARIOS.md](ROADMAP-SCENARIOS.md).
 
 ## 🧭 Architecture note of 2026-10-11 (version 1.0 for researchers)
 
@@ -354,7 +387,7 @@ broad phase separately if large worlds make that loop dominant.
       indirectly and does not itself solve scattered storage.
 - [ ] Reuse a typed list of grippers instead of repeating `dynamic_cast` in
       both grasp models and penetration tracking. Rebuild it when devices change.
-- [ ] Keep `Mission`, `Skill`, `RobotBackend`, `Detector` and `PlanningEngine`
+- [ ] Keep `Mission`, `Skill`, `RobotBackend`, `CameraDetector` and `PlanningEngine`
       as extension points unless their own profiles justify a change. Calls
       once per robot/skill/frame differ from calls once per beam or object.
 - [ ] Keep scheduler state separate from skill descriptions, as it is today.
@@ -380,8 +413,19 @@ variation and its maintenance cost. Do not promise a speedup percentage now.
 
 All paths below start at `include/RobotIK/`. Private means moved to `src/RobotIK/`
 and absent from the installed SDK. Removing an umbrella include is not enough.
-Internal tests and the two hosts may include private headers without making
-them part of the supported user API.
+Internal tests may include private headers without making them part of the
+supported user API.
+
+Done on 2026-12-02: `robotik-core` exports `include/` only (`src/` is a
+private include of the core; the tests add `../src`), so a plugin, an app or
+a host that includes a private header does not compile. Moved to
+`src/RobotIK/`: `Common/File.hpp`, `Common/SExpression.hpp`,
+`Robot/Components/Queries.hpp` (now a local function in `RigidGrasp.cpp`),
+`Autonomy/BeliefQueries.hpp`, `Cell/Grasp/GraspModel.hpp`
+(`RoboticCell` keeps `GraspModel` and `HeldObjects` behind forward
+declarations, `held()` out of line) and `Package/Plugin/PluginManager.hpp`
+(`PluginSession` holds it by `unique_ptr`). The tables below keep the
+history; the rows of these six headers are done.
 
 These three headers have no include consumer among current public headers,
 plugins or hosts. Their direct consumers are core sources and internal tests:
@@ -398,7 +442,7 @@ The following headers need consumer changes or a split before moving:
 |--------|---------------|----------------------------|
 | `Robot/Kinematics.hpp` | Private implementation | Replace public `Robot::getKinematics()` with robot-level frame/axis queries; migrate TeachPanel, TeachPendant and Camera; retain public `IkGoal` data separately |
 | `Backends/Mujoco/MujocoBackend.hpp` | Private concrete implementation | Extract physics options and rotor specifications used by Walk/Duck; provide session construction through data; retain `RobotBackend` for custom drivers |
-| `Robot/Components/Queries.hpp` | Private lookup helper | Replace PickPlaceSkills' ECS lookup with belief access; keep privileged lookups inside the core |
+| `Robot/Components/Queries.hpp` | Removed | The lookup is local to `Cell/Grasp/RigidGrasp.cpp` |
 | `Robot/Components/Objects.hpp` | Split, then private ECS components | Migrate ArmSkills/PickPlaceSkills to beliefs; expose render shape data for SceneView without publishing physics markers; migrate Fly rendering and simulator inspectors |
 | `Robot/Components/Robots.hpp` | Private components | Share privately between joint publication and TeachPanel; keep public sensor readings in `Measurements.hpp` |
 | `Task/Grasp/ContainerBounds.hpp` | Private simulator geometry | Migrate PickPlaceSkills to belief geometry, or expose only the pure geometry functions it needs |
@@ -417,13 +461,13 @@ The following headers need consumer changes or a split before moving:
 | `Package/Plugin/PluginSession.hpp` | Private orchestration after task 19 | Migrate Headless and App to the owning simulation entry point and a private host adapter |
 | `Task/TreeTypes.hpp` | Confine to optional BT extension | Move factory/tree access out of the default cell interface; retain extension declarations used by SkillNodes |
 
-`AssetPack.hpp` should remain public as metadata: `AssetResolver::packs`, `find`
+`AssetPack.hpp` should remain public as metadata: `AssetResolver::getPacks`, `find`
 and `require` expose it. Its load function can move to an optional asset-author
 header. Hiding the struct now would break the resolver's useful inspection API.
 
 Keep the following extension APIs public, outside the default umbrella where
 possible: `PluginABI.h`, `PluginAPI.hpp`, `RobotBackend.hpp`, `SceneView.hpp`,
-`Sensor.hpp`, concrete sensor headers, `Detector.hpp`, `PlanningEngine.hpp`,
+`Sensor.hpp`, concrete sensor headers, `CameraDetector.hpp`, `PlanningEngine.hpp`,
 `PlanningDomain.hpp`, `Pddl.hpp`, `Skill.hpp`, `SkillNodes.hpp`, and RL headers.
 The project promises custom drivers, sensors, planners and plugins. Making
 these interfaces private would remove that capability.
@@ -614,7 +658,7 @@ nor reach an entity.
       thing. Rename what task 19 keeps public; what it makes private can
       wait.
 - [x] 21.5 `Task/Scheduler.hpp` holds `SkillScheduler`: now
-      `Autonomy/SkillScheduler.hpp` (task 23).
+      `Autonomy/Skills/SkillScheduler.hpp` (task 23).
 - [ ] 21.6 Simulator `UiState` mixes three lifetimes: the application
       (preferences, layout), the loaded package (open files, caches,
       experiment) and the episode (manual faults, run history). Split it in
@@ -628,7 +672,7 @@ nor reach an entity.
       (decision path, one step, time), `02-robot.md` (model, state,
       backend, JointSet, fast data), `03-robot-runtime.md` (new: `Robot`,
       `RobotModel`, `RobotRuntime`, who sees what), `04-resources.md`,
-      `05-truth-and-belief.md` (sensors, WorldModel, who owns which state),
+      `05-truth-and-belief.md` (sensors, Beliefs, who owns which state),
       `06-hosts-and-layout.md`. Update the links (AGENTS.md, skills,
       concepts README) and the rules of AGENTS.md; `make check-links`.
 
@@ -686,7 +730,7 @@ Naming rule: `Desc` = what exists and is built once (`EntityDesc`,
 - [x] 23.6b `clock: plugin` (`owns_clock`) stays a flag: it says who steps
       the simulation (the plugin, in `update`), not how fast; the host keeps
       the pace (`Pacer`) and gives the allowed time as the `dt` of `update`
-      (documented in `plugin.md`, `PluginCatalog.hpp`). RobotIK-Headless
+      (documented in `plugin.md`, `PluginCatalog.hpp`). robotik-run
       has `--real-time [factor]` (measured: `hello`, 2 s simulated, runs in
       2.04 s, and in 0.52 s with factor 4).
 - [x] 23.7 Entry points, one per layer: `StandaloneRobot` (Robot;
@@ -713,6 +757,11 @@ order (21.3 with task 19, 21.4 after task 19).
 
 ## 🔭 Later
 
+- Python, in [PyRobotIK](https://github.com/Lecrapouille/PyRobotIK) (decision of 2026-12-02; package pyrobotik): a client of the
+  scenario played with another simulator (JSON lines over TCP,
+  doc/reference/external-simulator.md is the contract)
+  and a wrapper of RobotIK (bindings, RL pool:
+  doc/guides/reinforcement-learning.md). This repository keeps the C++.
 - LLM integration: skills described with their parameters and results, one
   command queue read by the simulation thread, a receptionist demo (goal,
   direct skill, cancel, "why can you not move?").

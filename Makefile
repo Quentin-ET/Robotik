@@ -28,7 +28,7 @@ CXX_STANDARD := c++20
 ###############################################################################
 
 #? The plugins to build: PLUGINS="A B" builds only A and B.
-PLUGINS ?= HelloWorld Painter PickAndPlace DualArm LineFollower FlyBrain \
+PLUGINS ?= HelloWorld Painter PickAndPlace DualArm LineFollower FlyBrain FactoryLine \
     MicroDuck HumanoidWalk Reception
 override PLUGINS := $(sort $(PLUGINS))
 
@@ -50,8 +50,8 @@ $(foreach p,$(PLUGINS),$(if $(call plugin-dir,$p),,$(error plugin $p is not in P
 
 # A plugin is its <Name>.mk, and its app/app.mk when it has a program of its
 # own.
-SUBMAKEFILES := external/external.mk src/RobotIK/robotik.mk src/Simulator/simulator.mk \
-    src/Headless/headless.mk demos/plugin.mk \
+SUBMAKEFILES := external/external.mk src/RobotIK/robotik.mk src/sim/sim.mk \
+    src/host/host.mk src/run/run.mk demos/plugin.mk \
     $(foreach p,$(PLUGINS),$(call plugin-dir,$p)$p.mk $(wildcard $(call plugin-dir,$p)app/app.mk)) \
     tests/tests.mk
 
@@ -89,6 +89,15 @@ check-layers:
 .PHONY: check-links
 check-links:
 	@python3 tests/scripts/check_links.py .
+
+#? Play a scenario of another simulator with robotik-run --external: the
+#? story hears the robot, the assertions pass, a wrong message is refused;
+#? then the runs of an experiment, one after the other on one connection.
+.PHONY: check-external
+check-external: robotik-run
+	@python3 tests/scripts/check_external.py $(BUILD)/bin/robotik-run \
+	    tests/Plugin/fixtures/scenarios_only/scenarios/desk_external.scenario.yaml \
+	    tests/Plugin/fixtures/scenarios_only/experiments/desk_external.experiment.yaml
 
 ###############################################################################
 # Checks of the memory.

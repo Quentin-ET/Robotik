@@ -27,15 +27,15 @@ static_assert(
 template <typename T>
 concept HasSkills = requires(T& p_value) { p_value.skills(); };
 template <typename T>
-concept HasBeliefs = requires(T& p_value) { p_value.worldModel(); };
+concept HasBeliefs = requires(T& p_value) { p_value.getBeliefs(); };
 static_assert(!HasSkills<robotik::RoboticCell>);
 static_assert(!HasBeliefs<robotik::RoboticCell>);
 static_assert(
     std::is_const_v<std::remove_reference_t<
         decltype(std::declval<robotik::RoboticCell const&>().robot())>>);
 static_assert(
-    std::is_const_v<std::remove_pointer_t<
-        decltype(std::declval<robotik::RoboticCell const&>().camera())>>);
+    std::is_const_v<std::remove_reference_t<
+        decltype(std::declval<robotik::RoboticCell const&>().getDevices())>>);
 static_assert(
     std::is_const_v<std::remove_reference_t<
         decltype(std::declval<robotik::RoboticCell const&>().runtime())>>);
@@ -51,23 +51,27 @@ class SidesLogic final: public robotik::ScenarioLogic
 {
 public:
 
+    // -----------------------------------------------------------------------------
     void act(robotik::RobotContext& p_context, robotik::Seconds) override
     {
         calls += "a";
         last_act = p_context.time;
     }
 
+    // -----------------------------------------------------------------------------
     void simulate(robotik::RoboticCell&, robotik::Seconds) override
     {
         calls += "s";
     }
 
+    // -----------------------------------------------------------------------------
     void observe(robotik::Mission const& p_mission, robotik::Seconds) override
     {
         calls += "o";
-        last_observe = p_mission.time();
+        last_observe = p_mission.cell().time();
     }
 
+    // -----------------------------------------------------------------------------
     [[nodiscard]] robotik::Status
     status(robotik::RobotContext const& p_context) const override
     {
@@ -81,12 +85,13 @@ public:
     robotik::Seconds last_observe{ -1.0 };
 };
 
+// -----------------------------------------------------------------------------
 TEST(LogicSides, ActThenSimulateThenObserveAtTheSameTime)
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::CellDesc description;
     description.entities = { arm };
 

@@ -14,18 +14,20 @@
 
 #include <stdexcept>
 
+// -----------------------------------------------------------------------------
 /// A description with the 6-axis arm alone.
 static robotik::CellDesc oneArm()
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::CellDesc description;
     description.entities = { arm };
     return description;
 }
 
+// -----------------------------------------------------------------------------
 TEST(ValidateDescription, AnEmptyDescriptionIsAMessage)
 {
     auto const opened =
@@ -38,6 +40,7 @@ TEST(ValidateDescription, AnEmptyDescriptionIsAMessage)
                  std::runtime_error);
 }
 
+// -----------------------------------------------------------------------------
 TEST(ValidateDescription, TheRulesOfTheWorldFileHoldInCpp)
 {
     robotik::CellDesc twice = oneArm();

@@ -6,19 +6,15 @@
 // See LICENSING.md for details.
 
 /// @file PluginABI.h
-/// C boundary of a RobotIK demo plugin.
+/// Defines the C functions used between a plugin and the program that loads it.
 ///
-/// One shared library implements a family of demonstrations. Each execution
-/// is a scenario file shipped beside that library. The host selects a
-/// scenario id and passes it to @c setup. The functions and structures are
-/// plain C, and no exception crosses them. Two of them carry C++ objects as
-/// @c void*: @c simulation gives the @c robotik::Simulation of the run and
-/// @c bind_logic takes the @c robotik::ScenarioLogic of the plugin. Both
-/// sides read these as C++ classes, so a plugin must be built with the same
-/// RobotIK build as the host (version, compiler, standard library): the
-/// host compares @c robotik_plugin_build_id with its own text
-/// (PluginBuildId.hpp) and refuses another one. A plugin binary is not
-/// independent of the SDK that built it.
+/// A plugin library contains related scenarios. The host chooses a scenario id
+/// and passes it to @c setup. The interface uses C functions and data, with no
+/// exceptions allowed across it. Two pointers carry C++ objects: @c simulation
+/// provides a @c robotik::Simulation; @c bind_logic receives a @c
+/// robotik::ScenarioLogic. These objects require matching RobotIK, compiler and
+/// standard library builds. The host checks @c robotik_plugin_build_id before
+/// any plugin calls and rejects a different build. See PluginBuildId.hpp.
 ///
 /// Every structure starts with its @c size: a newer host or plugin appends
 /// fields at the end, and the other side checks the size before reading
@@ -73,9 +69,9 @@ extern "C"
 /// Log level: something failed.
 #define ROBOTIK_LOG_ERROR 2
 
-    /// Instance of a plugin; opaque to the host.
+    /// A plugin instance. The host cannot read its contents.
     typedef struct RobotIKPlugin RobotIKPlugin;
-    /// Host object; opaque to the plugin.
+    /// A host object. The plugin cannot read its contents.
     typedef struct RobotIKHost RobotIKHost;
     typedef struct RobotIKCanvas RobotIKCanvas;
 
@@ -105,6 +101,18 @@ extern "C"
         ROBOTIK_EVENT_ASSERTION_CHANGED =
             6, ///< An assertion changed; @c name and @c flag.
     } RobotIKEventKind;
+
+    /// Key codes of @c RobotIKCanvas::key_down and of key events: the
+    /// letters and digits are their upper-case ASCII code ('W', '1'); the
+    /// other keys below.
+    enum
+    {
+        ROBOTIK_KEY_UP = 256,    ///< Up arrow.
+        ROBOTIK_KEY_DOWN = 257,  ///< Down arrow.
+        ROBOTIK_KEY_LEFT = 258,  ///< Left arrow.
+        ROBOTIK_KEY_RIGHT = 259, ///< Right arrow.
+        ROBOTIK_KEY_SPACE = 32,  ///< Space bar.
+    };
 
     /// Who the plugin is, filled by @ref robotik_plugin_query.
     typedef struct RobotIKPluginInfo
@@ -162,6 +170,21 @@ extern "C"
         int (*radio)(RobotIKCanvas const* canvas,
                      char const* label,
                      int active);
+        /* Appended: check size before use. Returns 1 while the key is held
+           and the panel has the keyboard focus (no text field editing):
+           keys never reach a panel the user is not looking at. */
+        int (*key_down)(RobotIKCanvas const* canvas, int32_t key);
+        /* Appended: check size before use. Draws @c count values as a line,
+           oldest first, between @c min_value and @c max_value. */
+        void (*plot_lines)(RobotIKCanvas const* canvas,
+                           char const* label,
+                           float const* values,
+                           int32_t count,
+                           float min_value,
+                           float max_value);
+        /* Appended: check size before use. Puts the next widget on the
+           same line as the last one (buttons in a row, a grid). */
+        void (*same_line)(RobotIKCanvas const* canvas);
     } RobotIKCanvas;
 
     /// Life cycle functions of a plugin, filled by @ref robotik_plugin_query.
@@ -213,7 +236,8 @@ extern "C"
     typedef void (*RobotIKRemoveUiFn)(RobotIKHost* host, uint32_t handle);
     /// Path of the scenario file being run.
     typedef char const* (*RobotIKScenarioPathFn)(RobotIKHost* host);
-    /// The @c robotik::Simulation of the run, as an opaque pointer (or null).
+    /// Pointer to the run @c robotik::Simulation, or null. The C interface does
+    /// not expose its contents.
     typedef void* (*RobotIKSimulationFn)(RobotIKHost* host);
     /// Gives the host the @c robotik::ScenarioLogic of the plugin.
     typedef void (*RobotIKBindLogicFn)(RobotIKHost* host, void* logic);

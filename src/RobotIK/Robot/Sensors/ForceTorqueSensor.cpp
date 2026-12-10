@@ -12,20 +12,23 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 ForceTorqueSensor::ForceTorqueSensor(std::string p_name,
                                      ForceTorqueDesc p_config)
     : Sensor(std::move(p_name), p_config.frequency),
       m_config(std::move(p_config))
 {
-    m_readings.latency(m_config.latency);
+    m_readings.setLatency(m_config.latency);
 }
 
+// -----------------------------------------------------------------------------
 void ForceTorqueSensor::restart()
 {
     m_resolved = false;
     m_readings.clear();
 }
 
+// -----------------------------------------------------------------------------
 void ForceTorqueSensor::deliver(Seconds p_now)
 {
     if (!m_readings.advance(p_now))
@@ -34,10 +37,11 @@ void ForceTorqueSensor::deliver(Seconds p_now)
     }
     if (compages::world::Entity holder = m_holder)
     {
-        holder.set(m_readings.current());
+        holder.set(m_readings.getCurrent());
     }
 }
 
+// -----------------------------------------------------------------------------
 bool ForceTorqueSensor::sample(RobotRuntime const& p_robot, Seconds p_now)
 {
     PhysicsWorld const* physics = p_robot.getPhysics();
@@ -54,11 +58,12 @@ bool ForceTorqueSensor::sample(RobotRuntime const& p_robot, Seconds p_now)
     ForceTorqueReading reading;
     reading.stamp = p_now;
     reading.frame = m_config.link;
-    reading.sequence = samples() + 1U;
+    reading.sequence = countSamples() + 1U;
     reading.valid = true;
-    reading.wrench.force = applyNoise(m_config.force, wrench->force, m_random);
-    reading.wrench.torque =
-        applyNoise(m_config.torque, wrench->torque, m_random);
+    reading.wrench.force = withUnit<Force>(
+        applyNoise(m_config.force, plain(wrench->force), m_random));
+    reading.wrench.torque = withUnit<Torque>(
+        applyNoise(m_config.torque, plain(wrench->torque), m_random));
     m_readings.push(p_now, std::move(reading));
     if (!m_resolved)
     {

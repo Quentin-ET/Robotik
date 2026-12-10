@@ -5,6 +5,15 @@ description: Write a RobotIK skill (robotik::Skill), register it on the SkillSch
 
 # RobotIK skills and behavior trees
 
+## Check the required information
+
+Before making changes, check that the request and the available project sources
+provide all information needed for the task. Read the relevant files first.
+If required information is still missing or ambiguous, ask the user precise
+questions and wait for their answers before making changes that depend on them.
+Do not replace missing information with assumptions. Work that does not depend
+on those answers can continue.
+
 Tree decides *what*, scheduler decides *if now*, skill knows *how*.
 
 ## Skill
@@ -23,17 +32,25 @@ public:
 // Composite: return status == FAILURE ? fail(m_child.failure()) : status;
 ```
 
-`RobotContext { Robot& robot; WorldModel& world_model; Seconds time, dt; }`
-— no simulator, no ground truth. Read objects with
-`p_context.world_model.find("cube")` (`observed()`, `position`, `size`,
+`RobotContext : CellContext { Robot& robot; }`; `CellContext { Beliefs&
+beliefs; Seconds time, dt; span<Robot const* const> team; Robot*
+devices; }` — no simulator, no ground truth. A teammate:
+`findTeammate(context, id)` / `requireTeammate`; `onlyRobot(context)` throws
+with several robots. A skill that drives no robot (a belt, a cell camera)
+derives from `robotik::CellSkill` and overrides `tick/cancel/stopping` on
+`CellContext&`; its `SkillSpec::robot` stays empty and it has no
+precondition (`logic_error` otherwise). Example: DualArm `ConveySkill`
+(`demos/DualArm/src/Conveyor.hpp`). A robot skill with an empty `robot`
+runs on the only robot; with several robots the scheduler throws. Read objects with
+`p_context.beliefs.find("cube")` (`observed()`, `position`, `size`,
 `confidence`). Reuse inside skills: `MoveTCPSkill(frame = robot.getTool(),
-target)` + `goal(pose)` (IK once per goal), `MoveJointSkill(joint, target)`,
+target)` + `setGoal(pose)` (IK once per goal), `MoveJointSkill(joint, target)`,
 `MoveJointsSkill({{"joint1", 0.5}})`, `HomeSkill(group)`; each takes
 `(…, tolerance = 1e-2, speed = SETTLED_SPEED)`: infinity = pass through.
 Joints: prefer `joints.requireRevolute("j")` / `requirePrismatic` (typed,
-Radians / Length) in a public API; `joints.find("j")` (id, doubles) only inside; `moveTo`, `spin`, `push`, `reached(j, tol[, speed])` (also
+Radians / Length) in a public API; `joints.find("j")` (id, doubles) only inside; `moveTo`, `spin`, `push`, `hasReached(j, tol[, speed])` (also
 |velocity| <= SETTLED_SPEED), `hold()`. Path through waypoints:
-`MoveTCPSkill::speed(inf)` on the inner points (Painter `follow`).
+`MoveTCPSkill::setSettlingSpeed(AngularVelocity(inf), LinearVelocity(inf))` on the inner points (Painter `follow`).
 Writes are checked: commanding a joint/pump whose resource another skill
 holds throws `std::logic_error` (WriterScope set by the scheduler). A free
 resource is writable; a ScenarioLogic that must keep joints takes a lease
@@ -41,10 +58,10 @@ resource is writable; a ScenarioLogic that must keep joints takes a lease
 Resumable: a preempted skill (wait = true) starts again from `reset()`:
 reset clears all run state, tick reads joints/beliefs now.
 Example: `doc/tutorials/HelloWorld/src/WaveSkill.cpp`; bigger: `demos/Painter/src/PainterSkills.cpp`.
-Vacuum cup: `holding()` is measured (the vacuum), not what is held. The
-grasp skill writes what it went to take with `cup->label("red_cube")` once
-`holding()` is true; losing the vacuum clears it. Observers read
-`holding()` for "hand empty" and `label()` for "holding X". The entity really
+Vacuum cup: `isHolding()` is measured (the vacuum), not what is held. The
+grasp skill writes what it went to take with `cup->setLabel("red_cube")` once
+`isHolding()` is true; losing the vacuum clears it. Observers read
+`isHolding()` for "hand empty" and `getLabel()` for "holding X". The entity really
 held is truth: `RoboticCell::held(cup)`, for metrics and the simulator only.
 
 ## Register (in ScenarioLogic::setup)
@@ -115,7 +132,7 @@ from another. `SkillScheduler::failure(RunId)` gives it in C++.
 Condition on the beliefs: `Condition: { name: "(approaching ${person})" }`.
 A name starting with `(` is compiled at tree load by `Mission::loadTree`
 (`registerConditions`, Autonomy/Skills/SkillNodes.hpp) with the belief
-vocabulary only (Autonomy/Perception/BeliefQueries.hpp): `seen p`,
+vocabulary only (private header src/RobotIK/Autonomy/BeliefQueries.hpp): `seen p`,
 `person_distance p`, `approach_speed p`, `approaching p`, `heard p id`,
 `memory k`, `time`. Typo or truth query (`distance`) = load error.
 `${key}` = string on the blackboard each tick (missing key: FAILURE).
@@ -123,7 +140,7 @@ Reactive behaviors (Half-Life schedules): `ReactiveSelector` of branches,
 first = most urgent; `ReactiveSequence [Condition, skills]` stops when the
 condition turns false, `Sequence [Condition, skills]` tests it once. Example:
 `demos/Reception/scenarios/reception.bt.yaml`. Robot memory:
-`WorldModel::remember(k, v)` / `recall(k)`. People: `WorldModel::persons()`,
+`Beliefs::remember(k, v)` / `recall(k)`. People: `Beliefs::persons()`,
 `approachSpeed`, `floorDistance`. Speak: `Speaker::say` (actuator); hear:
 `Microphone::getHeard()` (sensor, written by the mission).
 
@@ -140,15 +157,16 @@ Verified pattern: `doc/tutorials/HelloWorld/scenarios/skills_retry.bt.yaml`.
 
 Scenario `controller.planner` (goal) + `scenarios/<x>.domain.pddl` + world
 `kind:`. In `ScenarioLogic::setup`: `p_simulation.planning().observe("holding",
-[](RobotContext const&, Args a){ return truth(...); })` per predicate
-(beliefs only; `Truth::Unknown` when not observable), and
+[](CellContext const& c, Args a){ return truth(...); })` per predicate
+(the cell context, `Mission::getCellContext()`: name the robot from `a` with
+`findTeammate(c, a[0])`, or `onlyRobot(c)` for a lone robot; beliefs only; `Truth::Unknown` when not observable), and
 `bind("pick", {"Approach({0})", "Grasp({0})"}, {{"color", "{0}"}})` per
 action (BT node names; parameters go to the step blackboard). Missing
 observer/binding/kind → scenario refused with the list. Examples:
 `demos/PickAndPlace/src/PickPlacePlanning.cpp`, Painter `registerPlanning`.
 Metrics `planner.plans|replans|steps|done`. Details: doc/concepts/05-pddl-planner.md.
 `method: pabt` (PA-BT): no search, a reactive tree grows from the goal with
-the same observers and bindings (`Autonomy/Planning/Backchaining.hpp`); reads
+the same observers and bindings (`src/RobotIK/Autonomy/Planning/Backchaining.hpp`, private); reads
 only plain preconditions, reaches the goal conditions one after the other.
 
 Independent steps run together (`planner.parallel: true`, default): order
@@ -159,3 +177,20 @@ bind `"{0}.X({1})"` with the arm as first PDDL argument; observers see the
 other robots in `context.team`; beliefs are in the world frame (bring them
 into the base: `context.robot.getBase().pose.inverse() * p`). Example:
 `demos/DualArm/src/ConveyorLogic.cpp`, `TrayLogic.cpp`.
+
+## C++ function separators
+
+In `.cpp` files, put `// ` followed by 77 dashes before each named function
+or method definition, above its attached comments. Keep lambdas unchanged.
+After editing C++ sources, run the [separator script](../../../scripts/add_cpp_separators.py)
+on the files you changed, from the repository root:
+
+```bash
+python3 scripts/add_cpp_separators.py path/to/file.cpp
+python3 scripts/add_cpp_separators.py --check path/to/file.cpp
+```
+
+Requires Python 3 and Universal Ctags with JSON support (`universal-ctags`
+on Debian). Directory arguments recurse, excluding `external/` and `build/`.
+The script keeps existing separators and can run again without adding duplicates.
+Review macro-generated definitions manually.

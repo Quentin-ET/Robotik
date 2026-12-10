@@ -7,18 +7,22 @@
 
 #include "RobotIK/Mission/Mission.hpp"
 
-#include "RobotIK/Autonomy/Perception/BeliefQueries.hpp"
+#include "RobotIK/Autonomy/BeliefQueries.hpp"
 
 #include "RobotIK/Autonomy/Skills/MotionSkills.hpp"
 #include "RobotIK/Autonomy/Skills/SkillNodes.hpp"
 #include "RobotIK/Common/SExpression.hpp"
 #include "RobotIK/Mission/Story/Story.hpp"
+#include "RobotIK/Mission/Story/StoryQueries.hpp"
+#include "RobotIK/Mission/Story/StoryWorld.hpp"
 #include "RobotIK/Robot/Actuators.hpp"
+#include "RobotIK/Robot/SceneView.hpp"
 #include "RobotIK/Robot/Sensors/Microphone.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <stdexcept>
@@ -36,6 +40,132 @@
 namespace robotik
 {
 
+// ****************************************************************************
+/// The world of the story of a mission: the actors are entities of its cell,
+/// drawn by its view when it has one.
+// ****************************************************************************
+class MissionStoryWorld final: public StoryWorld
+{
+public:
+
+    // ------------------------------------------------------------------------
+    /// A view on the mission for one call of the story; cheap to build.
+    /// @param p_mission The mission: its clock, its metrics, its cell.
+    /// @param p_view What draws the actors, or null (headless).
+    // ------------------------------------------------------------------------
+    MissionStoryWorld(Mission& p_mission, SceneView* p_view)
+        : m_mission(p_mission), m_view(p_view)
+    {
+    }
+
+    // ------------------------------------------------------------------------
+    /// @return The clock of the mission.
+    // ------------------------------------------------------------------------
+    [[nodiscard]] Seconds getTime() const override
+    {
+        return m_mission.cell().time();
+    }
+
+    // ------------------------------------------------------------------------
+    /// @return The metrics of the mission, plugin metrics included.
+    // ------------------------------------------------------------------------
+    [[nodiscard]] Metrics getMetrics() const override
+    {
+        return m_mission.metrics();
+    }
+
+    // ------------------------------------------------------------------------
+    /// @return The true pose of an entity or a frame of the cell.
+    // ------------------------------------------------------------------------
+    [[nodiscard]] Pose requirePose(std::string_view p_id) const override
+    {
+        return m_mission.cell().requirePose(p_id);
+    }
+
+    // ------------------------------------------------------------------------
+    /// Moves the entity of the actor in the cell.
+    // ------------------------------------------------------------------------
+    void placeActor(std::string_view p_id,
+                    Vector3 const& p_at,
+                    Radians p_heading) override
+    {
+        // The actors hang from the Z-up frame of the world: their local pose
+        // is the world one.
+        m_mission.cell()
+            .entity(p_id)
+            .position(static_cast<float>(p_at.x),
+                      static_cast<float>(p_at.y),
+                      static_cast<float>(p_at.z))
+            .rotation(compages::Quatf::fromAngleAxis(
+                p_heading, compages::Vector3f(0.0F, 0.0F, 1.0F)));
+    }
+
+    // ------------------------------------------------------------------------
+    /// Plays the clip in the view, if any.
+    // ------------------------------------------------------------------------
+    void animateActor(std::string_view p_id,
+                      std::string const& p_clip,
+                      Seconds p_fade,
+                      bool p_loop,
+                      LinearVelocity p_ground_speed) override
+    {
+        if (m_view != nullptr)
+        {
+            m_view->animate(m_mission.cell().entity(p_id),
+                            p_clip,
+                            p_fade,
+                            p_loop,
+                            p_ground_speed);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    /// Shows the sentence in the view, if any.
+    // ------------------------------------------------------------------------
+    void showSpeech(std::string_view p_id,
+                    std::string const& p_text,
+                    Length p_above) override
+    {
+        if (m_view != nullptr)
+        {
+            m_view->say(m_mission.cell().entity(p_id), p_text, p_above);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    /// Shows the face expression in the view, if any.
+    // ------------------------------------------------------------------------
+    void setExpression(std::string_view p_id,
+                       std::string const& p_name,
+                       double p_weight) override
+    {
+        if (m_view != nullptr)
+        {
+            m_view->setExpression(
+                m_mission.cell().entity(p_id), p_name, p_weight);
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    /// Shows or hides the actor in the view, if any.
+    // ------------------------------------------------------------------------
+    void setShown(std::string_view p_id, bool p_shown) override
+    {
+        if (m_view != nullptr)
+        {
+            m_view->setShown(m_mission.cell().entity(p_id), p_shown);
+        }
+    }
+
+private:
+
+    /// The mission whose story plays.
+    Mission& m_mission;
+    /// What draws the actors, or null.
+    SceneView* m_view;
+};
+
+// -----------------------------------------------------------------------------
 /// The world, once the mission is checked against it: a story that names
 /// what the world does not have stops the build before any robot.
 static CellDesc checked(CellDesc p_desc, MissionSpec const& p_spec)
@@ -44,6 +174,7 @@ static CellDesc checked(CellDesc p_desc, MissionSpec const& p_spec)
     return p_desc;
 }
 
+// -----------------------------------------------------------------------------
 Mission::Mission(compages::world::World& p_world,
                  CellDesc p_desc,
                  MissionSpec p_spec,
@@ -61,23 +192,23 @@ Mission::Mission(compages::world::World& p_world,
     {
         robot->setLocalization(m_spec.localization);
     }
+    m_cell.setStartOfDay(m_spec.start_of_day);
     m_queries = missionQueries();
-    if (m_cell.runtimes().size() > 1U)
-    {
-        m_team = m_cell.robots();
-    }
+    m_team = m_cell.robots();
+    m_cell_context.team = m_team;
+    m_cell_context.devices = &m_cell.getDevices().robot();
+    m_cell_context.id = m_cell.getDesc().id;
     for (std::unique_ptr<RobotRuntime> const& robot : m_cell.runtimes())
     {
-        m_contexts.push_back(
-            RobotContext{ robot->robot(), m_world_model, {}, {}, m_team });
+        m_contexts.push_back(RobotContext{ m_cell_context, robot->robot() });
     }
     connectPerception();
 
     // --- Where the beliefs about each prop come from. -----------------------
     bool const blind = m_cell.isBlind();
     // Beliefs a scenario logic adds itself follow the default level.
-    m_any_sensed = fidelityOf(m_spec.perception, "", blind) ==
-                   PerceptionFidelity::Sensed;
+    m_any_sensed =
+        fidelityOf(m_spec.perception, "", blind) == PerceptionFidelity::Sensed;
     for (EntityDesc const& entity : m_cell.getDesc().entities)
     {
         if (entity.type != EntityDesc::Type::Prop &&
@@ -101,7 +232,7 @@ Mission::Mission(compages::world::World& p_world,
     m_cell.connect();
     if (m_any_sensed)
     {
-        m_world_model.gate(WORLD_MODEL_GATE_M);
+        m_beliefs.setGate(Length(WORLD_MODEL_GATE_M));
     }
 
     addSkills();
@@ -113,48 +244,63 @@ Mission::Mission(compages::world::World& p_world,
     // After the scenario logic: the story may name its metrics and queries.
     bool const actors = std::ranges::any_of(
         m_cell.getDesc().entities,
-        [](EntityDesc const& p_entity)
+        [](EntityDesc const& p_entity) noexcept
         { return p_entity.type == EntityDesc::Type::Actor; });
     if (actors || !m_spec.story.events.empty())
     {
-        m_story = std::make_unique<Story>(m_spec.story,
-                                          m_cell.getDesc(),
-                                          [this](std::string_view p_text)
-                                          { return compile(p_text); },
-                                          m_story_actions);
+        m_story = std::make_unique<Story>(
+            m_spec.story,
+            m_cell.getDesc(),
+            [this](std::string_view p_text)
+            { return compileCondition(p_text, vocabulary()); },
+            m_story_actions);
     }
     reset();
 }
 
 Mission::~Mission() = default;
 
+// -----------------------------------------------------------------------------
 void Mission::addStoryAction(CustomStoryAction p_action)
 {
     if (m_story)
     {
-        throw std::logic_error("addStoryAction('" + p_action.keyword +
-                               "'): the story is built; add it in ScenarioLogic::setup");
+        throw std::logic_error(
+            "addStoryAction('" + p_action.keyword +
+            "'): the story is built; add it in ScenarioLogic::setup");
     }
-    if (std::ranges::find(STORY_KEYWORDS, p_action.keyword) != STORY_KEYWORDS.end() ||
-        std::ranges::find(m_story_actions, p_action.keyword, &CustomStoryAction::keyword) !=
-            m_story_actions.end())
+    if (std::ranges::find(STORY_KEYWORDS, p_action.keyword) !=
+            STORY_KEYWORDS.end() ||
+        std::ranges::find(m_story_actions,
+                          p_action.keyword,
+                          &CustomStoryAction::keyword) != m_story_actions.end())
     {
-        throw std::invalid_argument("the story already has an action '" + p_action.keyword + "'");
+        throw std::invalid_argument("the story already has an action '" +
+                                    p_action.keyword + "'");
     }
     if (p_action.keyword.empty() || !p_action.play)
     {
-        throw std::invalid_argument("a story action needs a keyword and a play function");
+        throw std::invalid_argument(
+            "a story action needs a keyword and a play function");
     }
     m_story_actions.push_back(std::move(p_action));
 }
 
+// -----------------------------------------------------------------------------
 void Mission::connectPerception()
 {
+    // The cameras of the robots and of the cell, with what carries them.
+    std::vector<RobotRuntime*> carriers;
     for (std::unique_ptr<RobotRuntime> const& robot : m_cell.runtimes())
     {
-        RobotRuntime& runtime = *robot;
+        carriers.push_back(robot.get());
+    }
+    carriers.push_back(&m_cell.getDevices());
+    for (RobotRuntime* carrier : carriers)
+    {
+        RobotRuntime& runtime = *carrier;
         SensorSet& sensors = runtime.getSensors();
-        for (std::size_t i = 0; i < sensors.size(); ++i)
+        for (std::size_t i = 0; i < sensors.countDevices(); ++i)
         {
             auto* camera = dynamic_cast<Camera*>(&sensors[i]);
             if (camera == nullptr)
@@ -162,23 +308,31 @@ void Mission::connectPerception()
                 continue;
             }
             camera->onFrame(
-                [this, &runtime](CameraFrame const& p_frame)
+                [this, &runtime, camera](CameraFrame const& p_frame)
                 {
-                    Detections const& detections = m_perception.process(p_frame);
-                    if (m_cell.runtimes().size() == 1U)
+                    m_detection_camera = camera;
+                    Detections const& detections =
+                        m_perception.process(p_frame);
+                    // The frame is in the base frame of its carrier; the
+                    // beliefs in the base frame of a robot alone, or in
+                    // the world frame with several robots.
+                    if (m_team.size() == 1U &&
+                        &runtime.robot() == m_team.front())
                     {
-                        m_world_model.update(detections);
+                        m_beliefs.update(detections);
                         return;
                     }
-                    // Shared beliefs live in the world frame.
                     Detections lifted = detections;
-                    lifted.camera = runtime.robot().getBase().pose * lifted.camera;
-                    m_world_model.update(lifted);
+                    lifted.camera = beliefFrame(*this).inverse() *
+                                    runtime.robot().getBase().pose *
+                                    lifted.camera;
+                    m_beliefs.update(lifted);
                 });
         }
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::reset(Seed p_seed)
 {
     m_seed = p_seed;
@@ -189,6 +343,7 @@ void Mission::reset(Seed p_seed)
 
     m_cell.getResources().restoreAll();
     m_scheduler->reset();
+    m_detection_camera = nullptr;
     m_faults.reset(p_seed.derive("faults"));
     m_perception_random = Random(p_seed.derive("perception"));
 
@@ -197,12 +352,12 @@ void Mission::reset(Seed p_seed)
     // The robot only knows the nominal layout (in its base frame); the true
     // positions are randomized by the cell.
     Pose const to_base = trueBeliefFrame().inverse();
-    m_world_model.clear();
+    m_beliefs.clear();
     for (EntityDesc const& entity : m_cell.getDesc().entities)
     {
         if (entity.type == EntityDesc::Type::Prop)
         {
-            m_world_model.add(
+            m_beliefs.add(
                 entity.id,
                 to_base * m_cell.requireDescribedPose(entity.id).position,
                 entity.shape->size);
@@ -210,7 +365,8 @@ void Mission::reset(Seed p_seed)
     }
     if (m_story)
     {
-        m_story->reset(*this, m_view, p_seed);
+        MissionStoryWorld world(*this, m_view);
+        m_story->reset(world, p_seed);
     }
     m_heard = 0U;
 
@@ -225,6 +381,7 @@ void Mission::reset(Seed p_seed)
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::step(Seconds p_dt)
 {
     if (!(p_dt.value() > 0.0) || !std::isfinite(p_dt.value()))
@@ -235,7 +392,7 @@ void Mission::step(Seconds p_dt)
     // The decision side gets the time measured since its last tick: the
     // asked dt in a simulation, the true one on hardware. A clock that did
     // not move skips the tick.
-    Seconds const before = time();
+    Seconds const before = m_cell.time();
     Seconds const elapsed = m_ticked ? before - m_last_tick : p_dt;
     bool const stalled = !(elapsed.value() > 0.0);
     if (stalled)
@@ -250,21 +407,16 @@ void Mission::step(Seconds p_dt)
     if (!m_suspended && !stalled)
     {
         m_faults.update(m_cell.getResources(), before, elapsed);
-        // One context per robot, in the same order (see the constructor).
-        for (RobotContext& context : m_contexts)
-        {
-            context.time = before;
-            context.dt = elapsed;
-        }
+        setTime(before, elapsed);
         if (m_executor && !m_controller_stopped)
         {
-            m_status = m_executor->tick(m_contexts.front());
+            m_status = m_executor->tick(m_cell_context);
         }
         else if (m_tree && !m_controller_stopped)
         {
             m_status = toStatus(m_tree->tick());
         }
-        m_scheduler->update(m_contexts);
+        m_scheduler->update(m_cell_context, m_contexts);
     }
 
     m_cell.step(p_dt);
@@ -282,38 +434,46 @@ void Mission::step(Seconds p_dt)
     speak();
     if (m_story)
     {
-        m_story->step(*this, m_view, p_dt);
+        MissionStoryWorld world(*this, m_view);
+        m_story->step(world, p_dt);
     }
     hear();
     if (m_logic != nullptr)
     {
         // The robot side sees the time after the physics step, like status,
         // and the duration of that step as the clock measured it.
+        setTime(m_cell.time(), m_cell.time() - before);
+        // Each robot acts with its own context: no robot is the default.
         for (RobotContext& context : m_contexts)
         {
-            context.time = time();
-            context.dt = time() - before;
+            m_logic->act(context, p_dt);
         }
-        m_logic->act(m_contexts.front(), p_dt);
         m_logic->simulate(m_cell, p_dt);
         m_logic->observe(std::as_const(*this), p_dt);
         if (m_tree == nullptr && m_executor == nullptr)
         {
-            switch (m_logic->status(m_contexts.front()))
+            // A failure of one robot ends the run; a success needs all.
+            std::size_t successes = 0U;
+            for (RobotContext const& context : m_contexts)
             {
-                case Status::SUCCESS:
-                    m_status = Status::SUCCESS;
-                    break;
-                case Status::FAILURE:
+                Status const status = m_logic->status(context);
+                if (status == Status::FAILURE)
+                {
                     m_status = Status::FAILURE;
                     break;
-                default:
-                    break;
+                }
+                successes += status == Status::SUCCESS ? 1U : 0U;
+            }
+            if (m_status != Status::FAILURE &&
+                successes == m_contexts.size())
+            {
+                m_status = Status::SUCCESS;
             }
         }
     }
 }
 
+// -----------------------------------------------------------------------------
 /// True when something can still see: no sensor at all, or one of some
 /// robot works.
 static bool canSee(RoboticCell& p_cell, bool p_without_sensor)
@@ -323,15 +483,16 @@ static bool canSee(RoboticCell& p_cell, bool p_without_sensor)
     for (std::unique_ptr<RobotRuntime> const& robot : p_cell.runtimes())
     {
         SensorSet const& sensors = robot->getSensors();
-        for (std::size_t i = 0; i < sensors.size(); ++i)
+        for (std::size_t i = 0; i < sensors.countDevices(); ++i)
         {
             any = true;
-            sees = sees || sensors.available(i);
+            sees = sees || sensors.isAvailable(i);
         }
     }
     return sees || (!any && p_without_sensor);
 }
 
+// -----------------------------------------------------------------------------
 void Mission::observe()
 {
     if (!canSee(m_cell, true))
@@ -343,19 +504,21 @@ void Mission::observe()
     {
         if (entity.type == EntityDesc::Type::Prop)
         {
-            m_world_model.place(entity.id,
-                                to_base * m_cell.requirePose(entity.id).position,
-                                time());
+            m_beliefs.place(entity.id,
+                                to_base *
+                                    m_cell.requirePose(entity.id).position,
+                                m_cell.time());
         }
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::speak()
 {
     for (std::unique_ptr<RobotRuntime> const& runtime : m_cell.runtimes())
     {
         ActuatorSet& actuators = runtime->robot().getActuators();
-        for (std::size_t i = 0; i < actuators.size(); ++i)
+        for (std::size_t i = 0; i < actuators.countDevices(); ++i)
         {
             auto* voice = dynamic_cast<Speaker*>(&actuators[i]);
             if (voice == nullptr)
@@ -367,22 +530,26 @@ void Mission::speak()
                 if (m_view != nullptr)
                 {
                     m_view->say(m_cell.entity(runtime->robot().getId()),
-                                sentence.text, ROBOT_SPEECH_HEIGHT_M);
+                                sentence.text,
+                                Length(ROBOT_SPEECH_HEIGHT_M));
                 }
                 if (m_story)
                 {
                     m_story->addUtterance(
-                        *this, Utterance{ sentence.time,
-                                          runtime->robot().getId(),
-                                          std::move(sentence.id),
-                                          std::move(sentence.text),
-                                          std::move(sentence.to) });
+                        Utterance{ sentence.time,
+                                   runtime->robot().getId(),
+                                   std::move(sentence.id),
+                                   std::move(sentence.text),
+                                   std::move(sentence.to),
+                                   std::move(sentence.tells),
+                                   std::move(sentence.asks) });
                 }
             }
         }
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::hear()
 {
     if (!m_story)
@@ -390,7 +557,8 @@ void Mission::hear()
         return;
     }
     // A perfect transcript of the sentences said within range (a mock of
-    // speech recognition, see Microphone.hpp). A recognizer gives the words
+    // speech recognition, see Microphone.hpp), with their meaning when the
+    // scenario asks for it (hearing: meaning). A recognizer gives the words
     // of a person when the sentence ends: the sentences wait, in order,
     // while their actor still speaks.
     std::vector<Utterance> const& said = m_story->utterances();
@@ -408,7 +576,7 @@ void Mission::hear()
         Vector3 const voice = trueBeliefFrame().inverse() * from;
         std::string speaker = "unknown";
         double nearest = SPEAKER_MATCH_M;
-        for (WorldPerson const& person : m_world_model.persons())
+        for (WorldPerson const& person : m_beliefs.persons())
         {
             double const d = std::hypot(person.position.x - voice.x,
                                         person.position.y - voice.y);
@@ -427,20 +595,29 @@ void Mission::hear()
             Vector3 const at = runtime->getTrueBase().pose.position;
             double const distance = std::hypot(from.x - at.x, from.y - at.y);
             SensorSet& sensors = runtime->getSensors();
-            for (std::size_t i = 0; i < sensors.size(); ++i)
+            for (std::size_t i = 0; i < sensors.countDevices(); ++i)
             {
                 auto* ear = dynamic_cast<Microphone*>(&sensors[i]);
-                if (ear != nullptr && sensors.available(i) &&
-                    distance <= ear->getConfig().range)
+                if (ear != nullptr && sensors.isAvailable(i) &&
+                    distance <= ear->getConfig().range.value())
                 {
-                    ear->hear({ sentence.time, speaker, sentence.id,
-                                sentence.text, sentence.to });
+                    Microphone::Heard heard{
+                        sentence.time, speaker, sentence.id, sentence.text,
+                        sentence.to,   {},      {}
+                    };
+                    if (m_spec.hearing == HearingFidelity::Meaning)
+                    {
+                        heard.tells = sentence.tells;
+                        heard.asks = sentence.asks;
+                    }
+                    ear->hear(std::move(heard));
                 }
             }
         }
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::perceiveTruth()
 {
     // Same rule as the cameras: something must still be able to see.
@@ -452,7 +629,10 @@ void Mission::perceiveTruth()
     TruthNoise const& noise = m_spec.perception.noise;
     for (EntityDesc const& entity : m_cell.getDesc().entities)
     {
-        PerceptionFidelity const level = perceptionOf(entity.id);
+        auto const found = m_perception_levels.find(entity.id);
+        PerceptionFidelity const level = found != m_perception_levels.end()
+                                             ? found->second
+                                             : PerceptionFidelity::Sensed;
         bool const actor = entity.type == EntityDesc::Type::Actor;
         if (level == PerceptionFidelity::Sensed ||
             (entity.type != EntityDesc::Type::Prop && !actor))
@@ -469,13 +649,16 @@ void Mission::perceiveTruth()
         {
             if (actor)
             {
-                m_world_model.observePerson(entity.id, to_base * truth, 1.0F,
-                                            time(), BeliefSource::Truth);
+                m_beliefs.observePerson(entity.id,
+                                            to_base * truth,
+                                            1.0F,
+                                            m_cell.time(),
+                                            BeliefSource::Truth);
             }
             else
             {
-                m_world_model.place(
-                    entity.id, to_base * truth, time(), BeliefSource::Truth);
+                m_beliefs.place(
+                    entity.id, to_base * truth, m_cell.time(), BeliefSource::Truth);
             }
             continue;
         }
@@ -484,76 +667,33 @@ void Mission::perceiveTruth()
         for (std::unique_ptr<RobotRuntime> const& robot : m_cell.runtimes())
         {
             near = near || norm(truth - robot->getTrueBase().pose.position) <=
-                               noise.range;
+                               noise.range.value();
         }
         if (!near || m_perception_random.chance(noise.dropout))
         {
             continue;
         }
-        truth.x = m_perception_random.normal(truth.x, noise.sigma);
-        truth.y = m_perception_random.normal(truth.y, noise.sigma);
-        truth.z = m_perception_random.normal(truth.z, noise.sigma);
+        truth.x = m_perception_random.normal(truth.x, noise.sigma.value());
+        truth.y = m_perception_random.normal(truth.y, noise.sigma.value());
+        truth.z = m_perception_random.normal(truth.z, noise.sigma.value());
         if (actor)
         {
-            m_world_model.observePerson(entity.id, to_base * truth, 1.0F,
-                                        time(), BeliefSource::NoisyTruth);
+            m_beliefs.observePerson(entity.id,
+                                        to_base * truth,
+                                        1.0F,
+                                        m_cell.time(),
+                                        BeliefSource::NoisyTruth);
         }
         else
         {
-            m_world_model.place(
-                entity.id, to_base * truth, time(), BeliefSource::NoisyTruth);
+            m_beliefs.place(
+                entity.id, to_base * truth, m_cell.time(), BeliefSource::NoisyTruth);
         }
     }
 }
 
-PerceptionFidelity Mission::perceptionOf(std::string_view p_id) const
-{
-    auto const found = m_perception_levels.find(p_id);
-    return found != m_perception_levels.end() ? found->second
-                                              : PerceptionFidelity::Sensed;
-}
 
-std::string Mission::perceptionSummary() const
-{
-    // The level of most props, then the exceptions: "truth, red_cube: sensed".
-    std::map<PerceptionFidelity, int> count;
-    for (auto const& [id, level] : m_perception_levels)
-    {
-        ++count[level];
-    }
-    if (count.empty())
-    {
-        return toString(m_spec.perception.fidelity);
-    }
-    // Ties go to the default level of the description.
-    PerceptionFidelity main = m_spec.perception.fidelity;
-    for (auto const& [level, n] : count)
-    {
-        main = n > count[main] ? level : main;
-    }
-    std::string text = toString(main);
-    // In the order of the world file, as before.
-    for (EntityDesc const& entity : m_cell.getDesc().entities)
-    {
-        if ((entity.type == EntityDesc::Type::Prop ||
-             entity.type == EntityDesc::Type::Actor) &&
-            perceptionOf(entity.id) != main)
-        {
-            text += ", " + entity.id + ": " + toString(perceptionOf(entity.id));
-        }
-    }
-    // A microphone hears the words of the story: a mock of the recognizer.
-    for (RobotRuntime const* runtime : m_cell.runtimes())
-    {
-        if (runtime->getSensors().first<Microphone>() != nullptr)
-        {
-            text += ", microphones: perfect transcript";
-            break;
-        }
-    }
-    return text;
-}
-
+// -----------------------------------------------------------------------------
 std::optional<double>
 Mission::requireQuery(std::string_view p_name,
                       std::vector<std::string> const& p_args) const
@@ -579,6 +719,7 @@ Mission::requireQuery(std::string_view p_name,
     return m_cell.requireQuery(p_name, p_args);
 }
 
+// -----------------------------------------------------------------------------
 std::vector<ConditionQuery> Mission::missionQueries() const
 {
     using Arguments = std::vector<std::string>;
@@ -598,11 +739,10 @@ std::vector<ConditionQuery> Mission::missionQueries() const
             {
                 continue;
             }
-            bool const hit = p_kind == 0
-                                 ? run.state != SkillState::Waiting
-                                 : run.state == (p_kind == 1
-                                                     ? SkillState::Succeeded
-                                                     : SkillState::Failed);
+            bool const hit =
+                p_kind == 0 ? run.state != SkillState::Waiting
+                            : run.state == (p_kind == 1 ? SkillState::Succeeded
+                                                        : SkillState::Failed);
             if (hit)
             {
                 return 1.0;
@@ -610,13 +750,19 @@ std::vector<ConditionQuery> Mission::missionQueries() const
         }
         return 0.0;
     };
-    queries.push_back({ "skill_started", 1U, 1U,
+    queries.push_back({ "skill_started",
+                        1U,
+                        1U,
                         [skill](Arguments const& p_args)
                         { return skill(p_args, 0); } });
-    queries.push_back({ "skill_succeeded", 1U, 1U,
+    queries.push_back({ "skill_succeeded",
+                        1U,
+                        1U,
                         [skill](Arguments const& p_args)
                         { return skill(p_args, 1); } });
-    queries.push_back({ "skill_failed", 1U, 1U,
+    queries.push_back({ "skill_failed",
+                        1U,
+                        1U,
                         [skill](Arguments const& p_args)
                         { return skill(p_args, 2); } });
 
@@ -637,7 +783,7 @@ std::vector<ConditionQuery> Mission::missionQueries() const
                       "' (the scenario logic gives them to the planner)");
               }
               Args const args(p_args.begin() + 1, p_args.end());
-              switch ((*observer)(m_contexts.front(), args))
+              switch ((*observer)(m_cell_context, args))
               {
                   case Truth::True:
                       return 1.0;
@@ -662,26 +808,25 @@ std::vector<ConditionQuery> Mission::missionQueries() const
               compages::world::Entity const entity =
                   const_cast<RoboticCell&>(m_cell).entity(p_args[0]);
               if (WorldPerson const* person =
-                      m_world_model.findPerson(p_args[0]))
+                      m_beliefs.findPerson(p_args[0]))
               {
-                  if (time() - person->seen > m_spec.perception.max_age)
+                  if (m_cell.time() - person->seen > m_spec.perception.max_age)
                   {
                       return std::nullopt;
                   }
-                  return norm(beliefFrame() * person->position -
+                  return norm(robotik::beliefFrame(*this) * person->position -
                               truth.position);
               }
-              WorldObject const* belief = m_world_model.find(p_args[0]);
+              WorldObject const* belief = m_beliefs.find(p_args[0]);
               if (belief == nullptr || !observed(*belief) ||
-                  time() - belief->seen >
-                      m_spec.perception.max_age)
+                  m_cell.time() - belief->seen > m_spec.perception.max_age)
               {
                   return std::nullopt;
               }
               for (RobotRuntime const* robot : m_cell.runtimes())
               {
                   ActuatorSet const& actuators = robot->robot().getActuators();
-                  for (std::size_t i = 0; i < actuators.size(); ++i)
+                  for (std::size_t i = 0; i < actuators.countDevices(); ++i)
                   {
                       auto const* cup =
                           dynamic_cast<VacuumGripper const*>(&actuators[i]);
@@ -692,12 +837,19 @@ std::vector<ConditionQuery> Mission::missionQueries() const
                       }
                   }
               }
-              return norm(beliefFrame() * belief->position - truth.position);
+              return norm(robotik::beliefFrame(*this) * belief->position - truth.position);
           } });
-    storyQueries(queries);
+    queries.push_back(inputQuery(m_spec.inputs));
+    std::vector<ConditionQuery> const story_queries = storyQueries(
+        m_spec.story,
+        m_cell.getDesc(),
+        [this]() noexcept { return static_cast<Story const*>(m_story.get()); },
+        [this](std::string_view p_id) { return m_cell.requirePose(p_id); });
+    queries.insert(queries.end(), story_queries.begin(), story_queries.end());
     return queries;
 }
 
+// -----------------------------------------------------------------------------
 void Mission::achieve(PlannerSpec p_spec)
 {
     if (!m_spec.controller.behavior_tree.empty())
@@ -711,12 +863,8 @@ void Mission::achieve(PlannerSpec p_spec)
     {
         entities.push_back({ entity.id, entity.kind });
     }
-    auto executor = std::make_unique<PlanExecutor>(p_spec,
-                                                   entities,
-                                                   m_planning,
-                                                   m_spec.id,
-                                                   *m_factory,
-                                                   *m_scheduler);
+    auto executor = std::make_unique<PlanExecutor>(
+        p_spec, entities, m_planning, m_spec.id, *m_factory, *m_scheduler);
     executor->clock(treeClock());
     executor->maxAge(m_spec.perception.max_age);
     executor->reset(m_seed);
@@ -725,6 +873,7 @@ void Mission::achieve(PlannerSpec p_spec)
     m_status = Status::IDLE;
     m_controller_stopped = false;
 }
+// -----------------------------------------------------------------------------
 /// A run has a limit >= 0 and steps of dt > 0, both finite: otherwise the
 /// clock never reaches the end and the loop never stops.
 static void checkRun(Seconds p_limit, Seconds p_dt)
@@ -736,35 +885,38 @@ static void checkRun(Seconds p_limit, Seconds p_dt)
             "Mission::run: the limit must be >= 0 and dt > 0, both finite");
     }
 }
+// -----------------------------------------------------------------------------
 SkillState Mission::run(SkillId p_skill, Seconds p_limit, Seconds p_dt)
 {
     checkRun(p_limit, p_dt);
     m_scheduler->request(p_skill);
-    Seconds const end = time() + p_limit;
+    Seconds const end = m_cell.time() + p_limit;
     for (;;)
     {
         SkillState const state = m_scheduler->state(p_skill);
         bool const over = state == SkillState::Succeeded ||
                           state == SkillState::Failed ||
                           state == SkillState::Cancelled;
-        if (over || time() >= end)
+        if (over || m_cell.time() >= end)
         {
             return state;
         }
         step(p_dt);
     }
 }
+// -----------------------------------------------------------------------------
 Status Mission::run(Seconds p_limit, Seconds p_dt)
 {
     checkRun(p_limit, p_dt);
-    Seconds const end = time() + p_limit;
+    Seconds const end = m_cell.time() + p_limit;
     while (m_status != Status::SUCCESS && m_status != Status::FAILURE &&
-           time() < end)
+           m_cell.time() < end)
     {
         step(p_dt);
     }
     return m_status;
 }
+// -----------------------------------------------------------------------------
 void Mission::addSkills()
 {
     auto describe =
@@ -783,18 +935,20 @@ void Mission::addSkills()
     {
         ResourceManager const& resources = robot->getResources();
         ActuatorSet const& actuators = robot->robot().getActuators();
-        std::string const scope =
-            m_cell.runtimes().size() > 1U ? robot->robot().getId() + "." : std::string();
+        std::string const scope = m_cell.runtimes().size() > 1U
+                                      ? robot->robot().getId() + "."
+                                      : std::string();
 
         std::vector<ResourceRequirement> arm;
-        if (auto const* group = actuators.first<JointGroup>())
+        if (auto const* group = actuators.findFirst<JointGroup>())
         {
-            arm.push_back(resources.require(group->name()));
+            arm.push_back({ actuators.getResource(*group) });
         }
         std::vector<ResourceRequirement> everything;
-        for (std::size_t i = 0; i < actuators.size(); ++i)
+        for (std::size_t i = 0; i < actuators.countDevices(); ++i)
         {
-            everything.push_back({ actuators.resource(i), Access::Exclusive });
+            everything.push_back(
+                { actuators.getResource(i), Access::Exclusive });
         }
         if (!arm.empty())
         {
@@ -812,18 +966,38 @@ void Mission::addSkills()
         }
     }
 }
-Pose Mission::beliefFrame() const
+// -----------------------------------------------------------------------------
+void Mission::setTime(Seconds p_time, Seconds p_dt)
 {
-    return m_cell.runtimes().size() == 1U ? m_cell.runtime().robot().getBase().pose
-                                 : Pose{ Vector3::ZERO, Quaternion{} };
+    // The hour of the same instant as p_time (the clock may be ahead).
+    Seconds const hour =
+        Seconds(std::fmod(m_cell.getTimeOfDay().value() -
+                              (m_cell.time() - p_time).value() + Clock::DAY_S,
+                          Clock::DAY_S));
+    m_cell_context.time = p_time;
+    m_cell_context.time_of_day = hour;
+    m_cell_context.dt = p_dt;
+    for (RobotContext& context : m_contexts)
+    {
+        context.time = p_time;
+        context.time_of_day = hour;
+        context.dt = p_dt;
+    }
 }
+// -----------------------------------------------------------------------------
 Pose Mission::trueBeliefFrame() const
 {
     return m_cell.runtimes().size() == 1U ? m_cell.runtime().getTrueBase().pose
-                                 : Pose{ Vector3::ZERO, Quaternion{} };
+                                          : Pose{ Vector3::ZERO, Quaternion{} };
 }
+// -----------------------------------------------------------------------------
 RobotContext& Mission::requireContext(std::string_view p_id)
 {
+    if (p_id.empty())
+    {
+        // The only robot: the cell refuses an implicit one among several.
+        p_id = m_cell.robot().getId();
+    }
     for (RobotContext& context : m_contexts)
     {
         if (context.robot.getId() == p_id)
@@ -834,6 +1008,7 @@ RobotContext& Mission::requireContext(std::string_view p_id)
     throw std::invalid_argument("The world has no robot '" + std::string(p_id) +
                                 "'");
 }
+// -----------------------------------------------------------------------------
 /// Adds to @p p_texts the name of each @c Condition of a tree written as a
 /// condition text: it starts with a parenthesis.
 static void collectConditionTexts(ConfigNode const& p_node,
@@ -863,6 +1038,7 @@ static void collectConditionTexts(ConfigNode const& p_node,
     }
 }
 
+// -----------------------------------------------------------------------------
 void Mission::loadTree()
 {
     m_tree.reset();
@@ -873,7 +1049,7 @@ void Mission::loadTree()
         return;
     }
     m_blackboard = std::make_shared<bt::Blackboard>();
-    // The conditions written as text read the beliefs of the first robot.
+    // The conditions written as text read the beliefs of the team.
     Result<ConfigNode> const yaml = ConfigNode::load(file);
     if (!yaml)
     {
@@ -884,18 +1060,14 @@ void Mission::loadTree()
     collectConditionTexts(yaml.value(), texts);
     if (!texts.empty())
     {
-        if (m_contexts.empty())
-        {
-            throw std::runtime_error("Behavior tree '" + file.string() +
-                                     "': a condition reads the beliefs of "
-                                     "a robot, and the world has none");
-        }
-        RobotContext const& context = m_contexts.front();
+        CellContext const& context = m_cell_context;
         BeliefThresholds thresholds;
         thresholds.max_age = m_spec.perception.max_age;
-        Result<void> const registered = registerConditions(
-            *m_factory, texts, beliefVocabulary(context, thresholds),
-            [&context] { return beliefMetrics(context); });
+        Result<void> const registered =
+            registerConditions(*m_factory,
+                               texts,
+                               beliefVocabulary(context, thresholds),
+                               [&context] { return beliefMetrics(context); });
         if (!registered)
         {
             throw std::runtime_error("Behavior tree '" + file.string() +
@@ -911,14 +1083,17 @@ void Mission::loadTree()
     m_tree = std::move(built.getValue());
     m_tree->clock(treeClock());
 }
+// -----------------------------------------------------------------------------
 bt::NodeFactory& Mission::factory()
 {
     return *m_factory;
 }
+// -----------------------------------------------------------------------------
 bt::Tree const* Mission::tree() const
 {
     return m_executor ? m_executor->tree() : m_tree.get();
 }
+// -----------------------------------------------------------------------------
 TreeClock Mission::treeClock() const
 {
     // Timeout, Delay, Wait and Cooldown read the clock of the mission: in a
@@ -926,14 +1101,15 @@ TreeClock Mission::treeClock() const
     // reproducible.
     return [this]
     {
-        std::chrono::duration<double> const elapsed(time().value());
+        std::chrono::duration<double> const elapsed(m_cell.time().value());
         return std::chrono::steady_clock::time_point(
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                 elapsed));
     };
 }
+// -----------------------------------------------------------------------------
 Trajectory Mission::requireTrajectory(std::string_view p_name,
-                                     std::string_view p_robot) const
+                                      std::string_view p_robot) const
 {
     auto const found = m_spec.trajectories.find(p_name);
     if (found == m_spec.trajectories.end())
@@ -947,7 +1123,7 @@ Trajectory Mission::requireTrajectory(std::string_view p_name,
         return found->second;
     }
     RobotRuntime const* runtime =
-        p_robot.empty() ? &m_cell.runtime() : m_cell.runtime(p_robot);
+        p_robot.empty() ? &m_cell.runtime() : m_cell.findRuntime(p_robot);
     if (runtime == nullptr)
     {
         throw std::invalid_argument("the cell has no robot '" +
@@ -971,12 +1147,13 @@ Trajectory Mission::requireTrajectory(std::string_view p_name,
     return result;
 }
 
+// -----------------------------------------------------------------------------
 Metrics Mission::metrics() const
 {
     Metrics metrics;
-    metrics.set("time", time().value());
-    metrics.set("controller.success",
-                m_status == Status::SUCCESS ? 1.0 : 0.0);
+    metrics.set("time", m_cell.time().value());
+    metrics.set("time_of_day", m_cell.getTimeOfDay().value());
+    metrics.set("controller.success", m_status == Status::SUCCESS ? 1.0 : 0.0);
     if (m_executor)
     {
         metrics.set("planner.plans",
@@ -991,220 +1168,131 @@ Metrics Mission::metrics() const
     {
         m_logic->measure(*this, metrics);
     }
+    if (ExternalWorld const* external = m_cell.external())
+    {
+        for (std::string const& name : m_cell.getDesc().physics.external_metrics)
+        {
+            metrics.set(name, external->getValue(name));
+        }
+    }
     return metrics;
 }
+// -----------------------------------------------------------------------------
 ConditionVocabulary Mission::vocabulary() const
 {
     ConditionVocabulary vocabulary;
     Metrics const table = metrics();
     vocabulary.metrics.assign(table.names().begin(), table.names().end());
-    vocabulary.queries = m_cell.getQueries();
+    // The queries the other simulator answers come first: the compiler takes
+    // the first query of a name.
+    if (ExternalWorld const* external = m_cell.external())
+    {
+        for (std::string const& name : m_cell.getDesc().physics.external_queries)
+        {
+            vocabulary.queries.push_back(ConditionQuery{
+                name,
+                0U,
+                SIZE_MAX,
+                [external, name](std::vector<std::string> const& p_args)
+                {
+                    std::string term = "(" + name;
+                    for (std::string const& arg : p_args)
+                    {
+                        term += " " + arg;
+                    }
+                    return std::optional<double>(external->getValue(term + ")"));
+                } });
+        }
+    }
+    std::vector<ConditionQuery> const& cell = m_cell.getQueries();
+    vocabulary.queries.insert(vocabulary.queries.end(), cell.begin(), cell.end());
     vocabulary.queries.insert(
         vocabulary.queries.end(), m_queries.begin(), m_queries.end());
     return vocabulary;
 }
-Result<Condition> Mission::compile(std::string_view p_text) const
+// -----------------------------------------------------------------------------
+Pose beliefFrame(Mission const& p_mission)
 {
-    return compileCondition(p_text, vocabulary());
+    RoboticCell const& cell = p_mission.cell();
+    return cell.runtimes().size() == 1U ? cell.robot().getBase().pose
+                                        : Pose{ Vector3::ZERO, Quaternion{} };
 }
-Evaluation Mission::evaluate(std::string_view p_condition) const
+
+// -----------------------------------------------------------------------------
+PerceptionFidelity perceptionOf(Mission const& p_mission, std::string_view p_id)
 {
-    Result<Condition> condition = compile(p_condition);
-    if (!condition)
+    RoboticCell const& cell = p_mission.cell();
+    EntityDesc const* entity = findEntity(cell.getDesc(), p_id);
+    if (entity == nullptr || (entity->type != EntityDesc::Type::Prop &&
+                              entity->type != EntityDesc::Type::Actor))
     {
-        Evaluation failed;
-        failed.detail = condition.error();
-        return failed;
+        return PerceptionFidelity::Sensed;
     }
-    return robotik::evaluate(condition.value(), metrics());
+    return fidelityOf(p_mission.getSpec().perception, p_id, cell.isBlind());
 }
-std::optional<double> Mission::requireQuery(std::string_view p_term) const
+
+// -----------------------------------------------------------------------------
+bool hasOracle(Mission const& p_mission)
 {
-    Result<Condition> condition = compile(p_term);
-    if (!condition)
+    for (EntityDesc const& entity : p_mission.cell().getDesc().entities)
     {
-        throw std::invalid_argument(condition.error());
+        if (perceptionOf(p_mission, entity.id) != PerceptionFidelity::Sensed)
+        {
+            return true;
+        }
     }
-    Evaluation const result = robotik::evaluate(condition.value(), metrics());
-    if (!result.known)
-    {
-        return std::nullopt;
-    }
-    return result.value;
+    return false;
 }
-void Mission::storyQueries(std::vector<ConditionQuery>& p_queries) const
+
+// -----------------------------------------------------------------------------
+std::string perceptionSummary(Mission const& p_mission)
 {
-    using Arguments = std::vector<std::string>;
-    auto boolean = [](bool p_value) { return p_value ? 1.0 : 0.0; };
-    StorySpec const* story = &m_spec.story;
-    // The arguments are checked on the description: the conditions of the
-    // story itself are compiled before the story exists, and read 0 then.
-    auto event = [story](std::string const& p_id)
+    // The level of most props, then the exceptions: "truth, red_cube: sensed".
+    MissionSpec const& spec = p_mission.getSpec();
+    RoboticCell const& cell = p_mission.cell();
+    std::map<PerceptionFidelity, int> count;
+    for (EntityDesc const& entity : cell.getDesc().entities)
     {
-        if (std::ranges::none_of(story->events,
-                                 [&](StoryEvent const& p_event)
-                                 { return p_event.id == p_id; }))
+        if (entity.type == EntityDesc::Type::Prop ||
+            entity.type == EntityDesc::Type::Actor)
         {
-            throw std::invalid_argument("the story has no event '" + p_id +
-                                        "'");
+            ++count[perceptionOf(p_mission, entity.id)];
         }
-    };
-    auto actor = [this](std::string const& p_id)
+    }
+    if (count.empty())
     {
-        EntityDesc const* spec = findEntity(m_cell.getDesc(), p_id);
-        if (spec == nullptr || spec->type != EntityDesc::Type::Actor)
+        return toString(spec.perception.fidelity);
+    }
+    // Ties go to the default level of the description.
+    PerceptionFidelity main = spec.perception.fidelity;
+    for (auto const& [level, n] : count)
+    {
+        main = n > count[main] ? level : main;
+    }
+    std::string text = toString(main);
+    // In the order of the world file, as before.
+    for (EntityDesc const& entity : cell.getDesc().entities)
+    {
+        if ((entity.type == EntityDesc::Type::Prop ||
+             entity.type == EntityDesc::Type::Actor) &&
+            perceptionOf(p_mission, entity.id) != main)
         {
-            throw std::invalid_argument("'" + p_id +
-                                        "' is no actor of the world");
+            text += ", " + entity.id + ": " + toString(perceptionOf(p_mission, entity.id));
         }
-    };
-    auto eventQuery = [this, event](char const* p_name, auto p_answer)
+    }
+    // A microphone hears the words of the story: a mock of the recognizer,
+    // and of the understanding with the hearing "meaning".
+    for (RobotRuntime const* runtime : cell.runtimes())
     {
-        return ConditionQuery{
-            p_name,
-            1U,
-            1U,
-            [this, event, p_answer](
-                Arguments const& p_args) -> std::optional<double>
-            {
-                event(p_args[0]);
-                return m_story ? p_answer(*m_story, p_args[0]) : 0.0;
-            }
-        };
-    };
-    p_queries.push_back(
-        eventQuery("event_started",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireStarts(p_id) > 0U); }));
-    p_queries.push_back(
-        eventQuery("event_running",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   {
-                       EventPhase const phase = p_story.requirePhase(p_id);
-                       return boolean(phase == EventPhase::Running ||
-                                      phase == EventPhase::Delaying);
-                   }));
-    p_queries.push_back(
-        eventQuery("event_done",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireCompletions(p_id) > 0U); }));
-    p_queries.push_back(
-        eventQuery("event_failed",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireFailures(p_id) > 0U); }));
-    p_queries.push_back(
-        eventQuery("event_cancelled",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireCancellations(p_id) > 0U); }));
-    p_queries.push_back(eventQuery(
-        "event_count",
-        [](Story const& p_story, std::string const& p_id)
-        { return static_cast<double>(p_story.requireCompletions(p_id)); }));
-    p_queries.push_back(
-        { "story_var",
-          1U,
-          1U,
-          [this, story](Arguments const& p_args) -> std::optional<double>
-          {
-              auto const found = story->variables.find(p_args[0]);
-              if (found == story->variables.end())
-              {
-                  throw std::invalid_argument("the story has no variable '" +
-                                              p_args[0] + "'");
-              }
-              return m_story ? m_story->requireVariable(p_args[0])
-                             : found->second;
-          } });
-    p_queries.push_back(
-        { "said",
-          2U,
-          2U,
-          [this, boolean](Arguments const& p_args) -> std::optional<double>
-          {
-              static_cast<void>(m_cell.requirePose(p_args[0]));
-              return boolean(m_story && m_story->said(p_args[0], p_args[1]));
-          } });
-    auto actorQuery = [this, actor](char const* p_name, auto p_answer)
-    {
-        return ConditionQuery{
-            p_name,
-            1U,
-            1U,
-            [this, actor, p_answer](
-                Arguments const& p_args) -> std::optional<double>
-            {
-                actor(p_args[0]);
-                return m_story ? p_answer(*m_story, p_args[0]) : 0.0;
-            }
-        };
-    };
-    p_queries.push_back(
-        actorQuery("speaking",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireSpeaking(p_id)); }));
-    p_queries.push_back(
-        actorQuery("shown",
-                   [boolean](Story const& p_story, std::string const& p_id)
-                   { return boolean(p_story.requireShown(p_id)); }));
-    p_queries.push_back(
-        actorQuery("actor_speed",
-                   [](Story const& p_story, std::string const& p_id)
-                   { return p_story.requireSpeed(p_id); }));
-    p_queries.push_back(
-        { "expression",
-          2U,
-          2U,
-          [this, actor](Arguments const& p_args) -> std::optional<double>
-          {
-              actor(p_args[0]);
-              return m_story ? m_story->expression(p_args[0], p_args[1]) : 0.0;
-          } });
-    // Where a target of the story is: a place, an entity, entity.frame.
-    auto point = [this, story](std::string const& p_target)
-    {
-        if (auto const place = story->places.find(p_target);
-            place != story->places.end())
+        if (runtime->getSensors().findFirst<Microphone>() != nullptr)
         {
-            return place->second;
+            text += spec.hearing == HearingFidelity::Meaning
+                        ? ", microphones: perfect transcript and meaning"
+                        : ", microphones: perfect transcript";
+            break;
         }
-        return m_cell.requirePose(p_target).position;
-    };
-    p_queries.push_back(
-        { "at",
-          2U,
-          3U,
-          [this, point, boolean](
-              Arguments const& p_args) -> std::optional<double>
-          {
-              Vector3 const a = m_cell.requirePose(p_args[0]).position;
-              Vector3 const b = point(p_args[1]);
-              double tolerance = 0.5;
-              if (p_args.size() == 3U)
-              {
-                  try
-                  {
-                      tolerance = std::stod(p_args[2]);
-                  }
-                  catch (std::exception const&)
-                  {
-                      throw std::invalid_argument("(at a b tolerance): '" +
-                                                  p_args[2] + "' is no number");
-                  }
-              }
-              return boolean(std::hypot(b.x - a.x, b.y - a.y) <= tolerance);
-          } });
-    p_queries.push_back(
-        { "heading_error",
-          2U,
-          2U,
-          [this, point](Arguments const& p_args) -> std::optional<double>
-          {
-              Pose const a = m_cell.requirePose(p_args[0]);
-              Vector3 const b = point(p_args[1]);
-              double const toward =
-                  std::atan2(b.y - a.position.y, b.x - a.position.x);
-              return std::abs(std::remainder(toward - yaw(a.rotation).value(),
-                                             2.0 * 3.14159265358979323846));
-          } });
+    }
+    return text;
 }
+
 } // namespace robotik

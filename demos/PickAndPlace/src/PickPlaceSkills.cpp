@@ -7,10 +7,10 @@
 
 #include "PickPlaceSkills.hpp"
 
-#include "RobotIK/Robot/Components/Objects.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
 #include "RobotIK/Cell/Grasp/ContainerBounds.hpp"
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
+#include "RobotIK/Robot/Components/Objects.hpp"
 
 #include "RobotIK/Common/Math.hpp"
 
@@ -26,14 +26,16 @@ static constexpr robotik::Length DEFAULT_CUBE_HALF_HEIGHT{ 0.02 };
 static constexpr robotik::Length TRANSIT_CLEARANCE_THRESHOLD{ 0.08 };
 static constexpr robotik::Length MAX_FINAL_APPROACH_CLEARANCE{ 0.03 };
 
+// -----------------------------------------------------------------------------
 /// Half height of the object the gripper holds, from the beliefs of its
 /// label; the default cube half height when the size is not known.
-static robotik::Length carriedHalfHeight(WorldModel const& p_beliefs,
+static robotik::Length carriedHalfHeight(Beliefs const& p_beliefs,
                                          VacuumGripper const& p_gripper)
 {
-    WorldObject const* held = p_gripper.holding() && !p_gripper.label().empty()
-                                  ? p_beliefs.find(p_gripper.label())
-                                  : nullptr;
+    WorldObject const* held =
+        p_gripper.isHolding() && !p_gripper.getLabel().empty()
+            ? p_beliefs.find(p_gripper.getLabel())
+            : nullptr;
     if (held == nullptr || held->size.z <= 0.0)
     {
         return DEFAULT_CUBE_HALF_HEIGHT;
@@ -41,6 +43,7 @@ static robotik::Length carriedHalfHeight(WorldModel const& p_beliefs,
     return robotik::Length(held->size.z * 0.5);
 }
 
+// -----------------------------------------------------------------------------
 /// If the clearance is greater than the transit clearance threshold,
 /// return the clearance. Otherwise, return the minimum of the clearance and the
 /// final approach clearance.
@@ -54,12 +57,13 @@ static robotik::Length clearanceAboveCavity(robotik::Length p_clearance)
     return std::min(p_clearance, MAX_FINAL_APPROACH_CLEARANCE);
 }
 
+// -----------------------------------------------------------------------------
 /// TCP height over an open box. @p_at is the believed centre (perception or
 /// the scenario prior). The wall layout comes from the shape in the world
 /// file.
 static std::optional<robotik::Length>
 tcpHeightOverOpenBox(ecs::Shape const& p_box,
-                     WorldModel const& p_beliefs,
+                     Beliefs const& p_beliefs,
                      VacuumGripper const& p_gripper,
                      robotik::Length p_clearance,
                      Vector3 const& p_at)
@@ -74,22 +78,25 @@ tcpHeightOverOpenBox(ecs::Shape const& p_box,
     robotik::Length const half = carriedHalfHeight(p_beliefs, p_gripper);
     robotik::Length const above = clearanceAboveCavity(p_clearance);
     return robotik::Length(inner->floor_z) + half * 2.0 + above +
-           p_gripper.length();
+           p_gripper.getLength();
 }
 
+// -----------------------------------------------------------------------------
 VacuumGripper* findGripper(Robot& p_robot, std::string const& p_name)
 {
-    return p_name.empty() ? p_robot.getActuators().first<VacuumGripper>()
-                          : p_robot.getActuators().find<VacuumGripper>(p_name);
+    return p_name.empty() ? p_robot.getActuators().findFirst<VacuumGripper>()
+                          : p_robot.findActuator<VacuumGripper>(p_name);
 }
 
+// -----------------------------------------------------------------------------
 VacuumGripper const* findGripper(Robot const& p_robot,
                                  std::string const& p_name)
 {
-    return p_name.empty() ? p_robot.getActuators().first<VacuumGripper>()
-                          : p_robot.getActuators().find<VacuumGripper>(p_name);
+    return p_name.empty() ? p_robot.getActuators().findFirst<VacuumGripper>()
+                          : p_robot.findActuator<VacuumGripper>(p_name);
 }
 
+// -----------------------------------------------------------------------------
 ApproachSkill::ApproachSkill(std::string p_object,
                              robotik::Length p_clearance,
                              std::string p_gripper,
@@ -101,23 +108,25 @@ ApproachSkill::ApproachSkill(std::string p_object,
 {
 }
 
+// -----------------------------------------------------------------------------
 void ApproachSkill::reset()
 {
     m_planned = false;
     m_move.reset();
 }
 
+// -----------------------------------------------------------------------------
 Status ApproachSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
 {
     if (!m_planned)
     {
         // Believed pose from perception (or oracle), not ECS ground truth.
-        WorldObject const* object = p_context.world_model.find(m_object);
+        WorldObject const* object = p_context.beliefs.find(m_object);
         VacuumGripper const* gripper = findGripper(p_context.robot, m_gripper);
         if (object == nullptr)
         {
             return fail("unknown_object",
-                        m_object + " is not in the world model");
+                        m_object + " is not in the beliefs");
         }
         if (gripper == nullptr)
         {
@@ -127,8 +136,8 @@ Status ApproachSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
         // Default target: hover above the object's reported top + clearance.
         Vector3 at = object->position;
         double const yaw = std::atan2(at.y, at.x);
-        robotik::Length height =
-            robotik::Length(top(*object)) + m_clearance + gripper->length();
+        robotik::Length height = robotik::Length(top(*object).value()) +
+                                 m_clearance + gripper->getLength();
 
         // If the object is a box, calculate the TCP height above the inner
         // floor.
@@ -136,7 +145,7 @@ Status ApproachSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
         {
             if (std::optional<robotik::Length> over_box =
                     tcpHeightOverOpenBox(*m_container,
-                                         p_context.world_model,
+                                         p_context.beliefs,
                                          *gripper,
                                          m_clearance,
                                          at))
@@ -152,7 +161,7 @@ Status ApproachSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
         };
 
         // Create the move skill.
-        m_move = MoveTCPSkill(gripper->link(), target);
+        m_move = MoveTCPSkill(gripper->getLink(), target);
         m_planned = true;
     }
 
@@ -161,11 +170,13 @@ Status ApproachSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     return status == Status::FAILURE ? fail(m_move.failure()) : status;
 }
 
+// -----------------------------------------------------------------------------
 void ApproachSkill::cancel(RobotContext& p_context)
 {
     m_move.cancel(p_context);
 }
 
+// -----------------------------------------------------------------------------
 GraspSkill::GraspSkill(std::string p_object,
                        std::string p_gripper,
                        robotik::Seconds p_timeout)
@@ -175,6 +186,7 @@ GraspSkill::GraspSkill(std::string p_object,
 {
 }
 
+// -----------------------------------------------------------------------------
 Status GraspSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
 {
     // Find the gripper by name.
@@ -185,12 +197,12 @@ Status GraspSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     }
 
     // Turn on the vacuum.
-    gripper->suction(true);
+    gripper->setSuction(true);
 
     // Success when the vacuum holds: the cup took the object it was sent to.
-    if (gripper->holding())
+    if (gripper->isHolding())
     {
-        gripper->label(m_object);
+        gripper->setLabel(m_object);
         return Status::SUCCESS;
     }
 
@@ -198,7 +210,7 @@ Status GraspSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     m_waited += p_dt;
     if (m_waited > m_timeout)
     {
-        gripper->suction(false);
+        gripper->setSuction(false);
         return fail("grasp_not_confirmed",
                     "suction holds nothing after " +
                         std::to_string(m_timeout.value()) + " s");
@@ -208,27 +220,31 @@ Status GraspSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     return Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 void GraspSkill::cancel(RobotContext& p_context)
 {
     if (VacuumGripper* gripper = findGripper(p_context.robot, m_gripper);
-        gripper != nullptr && !gripper->holding())
+        gripper != nullptr && !gripper->isHolding())
     {
-        gripper->suction(false);
+        gripper->setSuction(false);
     }
 }
 
+// -----------------------------------------------------------------------------
 std::string heldObject(Robot const& p_robot, std::string const& p_name)
 {
     VacuumGripper const* gripper = findGripper(p_robot, p_name);
-    return gripper != nullptr && gripper->holding() ? gripper->label()
-                                                    : std::string{};
+    return gripper != nullptr && gripper->isHolding() ? gripper->getLabel()
+                                                      : std::string{};
 }
 
+// -----------------------------------------------------------------------------
 ReleaseSkill::ReleaseSkill(std::string p_gripper, robotik::Seconds p_timeout)
     : m_gripper(std::move(p_gripper)), m_timeout(p_timeout)
 {
 }
 
+// -----------------------------------------------------------------------------
 Status ReleaseSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
 {
     // Find the gripper by name.
@@ -239,8 +255,8 @@ Status ReleaseSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     }
 
     // Turn off the vacuum.
-    gripper->suction(false);
-    if (!gripper->holding())
+    gripper->setSuction(false);
+    if (!gripper->isHolding())
     {
         return Status::SUCCESS;
     }
@@ -255,11 +271,13 @@ Status ReleaseSkill::tick(RobotContext& p_context, robotik::Seconds p_dt)
     return Status::RUNNING;
 }
 
+// -----------------------------------------------------------------------------
 DetectSkill::DetectSkill(std::string p_object, robotik::Seconds p_timeout)
     : m_object(std::move(p_object)), m_timeout(p_timeout)
 {
 }
 
+// -----------------------------------------------------------------------------
 Status DetectSkill::tick(RobotContext& p_context, robotik::Seconds /*p_dt*/)
 {
     // If the skill has not started, start it and record the observations at the
@@ -270,17 +288,17 @@ Status DetectSkill::tick(RobotContext& p_context, robotik::Seconds /*p_dt*/)
         m_started = true;
 
         // Ignore detections from before this attempt (e.g. stale camera frame).
-        if (WorldObject const* prior = p_context.world_model.find(m_object))
+        if (WorldObject const* prior = p_context.beliefs.find(m_object))
         {
             m_observations_at_start = prior->observations;
         }
     }
 
     // Find the object by name.
-    WorldObject const* object = p_context.world_model.find(m_object);
+    WorldObject const* object = p_context.beliefs.find(m_object);
     if (object == nullptr)
     {
-        return fail("unknown_object", m_object + " is not in the world model");
+        return fail("unknown_object", m_object + " is not in the beliefs");
     }
 
     // Check if the object is fresh and has been seen since the start.

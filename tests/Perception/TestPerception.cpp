@@ -7,18 +7,19 @@
 
 #include "main.hpp"
 
+#include "RobotIK/Autonomy/Perception/CameraDetector.hpp"
+#include "RobotIK/Autonomy/Perception/Localization.hpp"
+#include "RobotIK/Autonomy/Perception/PersonTracker.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
 #include "RobotIK/Common/Random.hpp"
 #include "RobotIK/Robot/RobotRuntime.hpp"
 #include "RobotIK/Robot/Sensors/Camera.hpp"
-#include "RobotIK/Autonomy/Perception/Detector.hpp"
-#include "RobotIK/Autonomy/Perception/Localization.hpp"
-#include "RobotIK/Autonomy/Perception/PersonTracker.hpp"
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
 
 #include "Compages/World/World.hpp"
 
 #include <numbers>
 
+// -----------------------------------------------------------------------------
 /// Camera 1 m above the base origin, looking down.
 static robotik::Pose downward()
 {
@@ -32,13 +33,14 @@ class FlatSource final: public robotik::FrameSource
 {
 public:
 
+    // -----------------------------------------------------------------------------
     bool capture(robotik::Camera const& p_camera,
                  robotik::CameraFrame& p_frame) override
     {
-        auto const& intrinsics = p_camera.intrinsics();
+        auto const& intrinsics = p_camera.getIntrinsics();
         p_frame.rgb.resize(
             intrinsics.width, intrinsics.height, robotik::PixelFormat::RGB8);
-        for (std::uint8_t& byte : p_frame.rgb.bytes())
+        for (std::uint8_t& byte : p_frame.rgb.getBytes())
         {
             byte = 128U;
         }
@@ -50,14 +52,16 @@ public:
 };
 
 /// Reports one object at a fixed pixel.
-class FixedDetector final: public robotik::Detector
+class FixedDetector final: public robotik::CameraDetector
 {
 public:
 
+    // -----------------------------------------------------------------------------
     explicit FixedDetector(std::array<float, 2> p_center) : m_center(p_center)
     {
     }
 
+    // -----------------------------------------------------------------------------
     void detect(robotik::CameraFrame const&,
                 robotik::Detections& p_detections) override
     {
@@ -73,6 +77,7 @@ private:
     std::array<float, 2> m_center;
 };
 
+// -----------------------------------------------------------------------------
 TEST(Random, SeedsAreReplayableAndIndependent)
 {
     robotik::Seed const master{ 42 };
@@ -91,6 +96,7 @@ TEST(Random, SeedsAreReplayableAndIndependent)
     }
 }
 
+// -----------------------------------------------------------------------------
 TEST(Pose, ComposeAndInvert)
 {
     robotik::Pose const pose{
@@ -113,13 +119,14 @@ TEST(Pose, ComposeAndInvert)
         1e-12);
 }
 
+// -----------------------------------------------------------------------------
 TEST(CameraIntrinsics, RayAndProjectAreInverse)
 {
     auto const intrinsics = robotik::CameraIntrinsics::fromFov(
         320U, 240U, robotik::Radians(70.0 * std::numbers::pi / 180.0));
     EXPECT_NEAR(
-        intrinsics.fov().value(), 70.0 * std::numbers::pi / 180.0, 1e-12);
-    robotik::Vector3 const ray = intrinsics.ray(40.0, 200.0);
+        intrinsics.getFov().value(), 70.0 * std::numbers::pi / 180.0, 1e-12);
+    robotik::Vector3 const ray = intrinsics.getRay(40.0, 200.0);
     auto const pixel = intrinsics.project(ray * 2.0);
     ASSERT_TRUE(pixel);
     EXPECT_NEAR((*pixel)[0], 40.0, 1e-9);
@@ -127,22 +134,23 @@ TEST(CameraIntrinsics, RayAndProjectAreInverse)
     EXPECT_FALSE(intrinsics.project({ 0.0, 0.0, -1.0 }));
 }
 
+// -----------------------------------------------------------------------------
 TEST(Camera, SamplesAtItsFrequencyFromItsSource)
 {
     compages::world::World world;
     robotik::RobotRuntime robot(
-        world, assetFile("robotik.robots.simple_revolute_robot"));
+        world, repoFile("tests/data/robots/simple_revolute_robot.urdf"));
     robotik::CameraDesc config;
-    config.frequency = 10.0;
+    config.frequency = robotik::Frequency(10.0);
     config.mount = downward();
     auto& camera = robot.addSensor<robotik::Camera>("camera", config);
-    EXPECT_TRUE(robot.getResources().available("camera"));
+    EXPECT_TRUE(robot.getResources().isAvailable("camera"));
 
     robot.step(robotik::Seconds(0.01));
-    EXPECT_EQ(camera.samples(), 0U) << "no source, no frame";
+    EXPECT_EQ(camera.countSamples(), 0U) << "no source, no frame";
 
     FlatSource source;
-    camera.source(&source);
+    camera.setSource(&source);
     int frames = 0;
     camera.onFrame([&frames](robotik::CameraFrame const&) noexcept
                    { ++frames; });
@@ -152,7 +160,7 @@ TEST(Camera, SamplesAtItsFrequencyFromItsSource)
     }
     EXPECT_NEAR(source.captures, 10, 1);
     EXPECT_EQ(frames, source.captures);
-    EXPECT_EQ(camera.frame().rgb.width(), config.intrinsics.width);
+    EXPECT_EQ(camera.getFrame().rgb.getWidth(), config.intrinsics.width);
 
     robot.getResources().fail("camera");
     int const before = source.captures;
@@ -163,7 +171,8 @@ TEST(Camera, SamplesAtItsFrequencyFromItsSource)
     EXPECT_EQ(source.captures, before) << "a failed camera does not capture";
 }
 
-TEST(WorldModel, MonocularDetectionLandsOnTheTopPlane)
+// -----------------------------------------------------------------------------
+TEST(Beliefs, MonocularDetectionLandsOnTheTopPlane)
 {
     robotik::CameraFrame frame;
     frame.pose = downward();
@@ -179,7 +188,7 @@ TEST(WorldModel, MonocularDetectionLandsOnTheTopPlane)
     robotik::PerceptionPipeline pipeline;
     pipeline.add<FixedDetector>(std::array<float, 2>{
         static_cast<float>((*pixel)[0]), static_cast<float>((*pixel)[1]) });
-    robotik::WorldModel beliefs;
+    robotik::Beliefs beliefs;
     beliefs.add("cube", { 0.25, 0.15, 0.02 }, { 0.04, 0.04, 0.04 });
     EXPECT_FALSE(observed(*beliefs.find("cube")));
 
@@ -193,10 +202,11 @@ TEST(WorldModel, MonocularDetectionLandsOnTheTopPlane)
     EXPECT_EQ(cube->seen, robotik::Seconds(1.0));
 }
 
-TEST(WorldModel, GateRejectsOutliers)
+// -----------------------------------------------------------------------------
+TEST(Beliefs, GateRejectsOutliers)
 {
-    robotik::WorldModel beliefs;
-    beliefs.gate(0.1);
+    robotik::Beliefs beliefs;
+    beliefs.setGate(robotik::Length(0.1));
     beliefs.add("cube", { 0.4, 0.2, 0.02 }, { 0.04, 0.04, 0.04 });
     EXPECT_TRUE(beliefs.observe(
         "cube", { 0.43, 0.18, 0.5 }, 1.0F, robotik::Seconds(1.0)));
@@ -209,35 +219,46 @@ TEST(WorldModel, GateRejectsOutliers)
 }
 
 // ----------------------------------------------------------------------------
-TEST(WorldModel, APersonHasASmoothedVelocity)
+TEST(Beliefs, APersonHasASmoothedVelocity)
 {
-    robotik::WorldModel beliefs;
+    robotik::Beliefs beliefs;
     EXPECT_EQ(beliefs.findPerson("visitor"), nullptr);
     // Walks toward the origin at 1 m/s along -x, seen every 0.1 s.
     for (int i = 0; i <= 10; ++i)
     {
-        beliefs.observePerson("visitor", { 5.0 - 0.1 * i, 0.0, 0.0 }, 0.9F,
+        beliefs.observePerson("visitor",
+                              { 5.0 - 0.1 * i, 0.0, 0.0 },
+                              0.9F,
                               robotik::Seconds(0.1 * i));
     }
     robotik::WorldPerson const* person = beliefs.findPerson("visitor");
     ASSERT_NE(person, nullptr);
     EXPECT_EQ(person->observations, 11U);
-    EXPECT_NEAR(person->velocity.x, -1.0, 1e-9);
-    EXPECT_NEAR(robotik::approachSpeed(*person, robotik::Vector3::ZERO), 1.0, 1e-9);
-    EXPECT_NEAR(robotik::floorDistance(*person, robotik::Vector3::ZERO), 4.0, 1e-9);
+    EXPECT_NEAR(person->velocity.x.value(), -1.0, 1e-9);
+    EXPECT_NEAR(robotik::approachSpeed(*person, robotik::Vector3::ZERO).value(),
+                1.0,
+                1e-9);
+    EXPECT_NEAR(robotik::floorDistance(*person, robotik::Vector3::ZERO).value(),
+                4.0,
+                1e-9);
     // Seen from behind it, the person goes away.
-    EXPECT_NEAR(robotik::approachSpeed(*person, { 10.0, 0.0, 0.0 }), -1.0, 1e-9);
+    EXPECT_NEAR(robotik::approachSpeed(*person, { 10.0, 0.0, 0.0 }).value(),
+                -1.0,
+                1e-9);
     // Passes sideways: no approach.
-    EXPECT_NEAR(robotik::approachSpeed(*person, { 4.0, 3.0, 0.0 }), 0.0, 1e-9);
+    EXPECT_NEAR(
+        robotik::approachSpeed(*person, { 4.0, 3.0, 0.0 }).value(), 0.0, 1e-9);
     beliefs.forgetPerson("visitor");
     EXPECT_TRUE(beliefs.persons().empty());
 }
 
+// -----------------------------------------------------------------------------
 /// A frame of people seen at @p p_points (optical frame = frame of the
 /// beliefs), each with confidence @p p_confidence.
-static robotik::Detections peopleAt(double p_time,
-                                    std::vector<robotik::Vector3> const& p_points,
-                                    float p_confidence = 0.9F)
+static robotik::Detections
+peopleAt(double p_time,
+         std::vector<robotik::Vector3> const& p_points,
+         float p_confidence = 0.9F)
 {
     robotik::Detections frame;
     frame.stamp = robotik::Seconds(p_time);
@@ -255,7 +276,7 @@ static robotik::Detections peopleAt(double p_time,
 TEST(PersonTracker, KeepsTheIdOfAPersonHiddenForAFewFrames)
 {
     robotik::PersonTracker tracker;
-    robotik::WorldModel beliefs;
+    robotik::Beliefs beliefs;
     double const dt = 1.0 / 30.0;
     for (int i = 0; i < 40; ++i)
     {
@@ -278,7 +299,7 @@ TEST(PersonTracker, KeepsTheIdOfAPersonHiddenForAFewFrames)
         beliefs.update(frame);
     }
     ASSERT_EQ(tracker.getTracks().size(), 1U);
-    EXPECT_NEAR(tracker.getTracks()[0].velocity.x, 1.0, 0.1);
+    EXPECT_NEAR(tracker.getTracks()[0].velocity.x.value(), 1.0, 0.1);
     ASSERT_EQ(beliefs.persons().size(), 1U);
     EXPECT_EQ(beliefs.persons()[0].name, "person_1");
 }
@@ -288,7 +309,7 @@ TEST(PersonTracker, TwoPeopleWhoCrossKeepTheirIds)
 {
     robotik::PersonTracker tracker;
     double const dt = 1.0 / 30.0;
-    int left = 0;  // id of the person who starts on the left
+    int left = 0; // id of the person who starts on the left
     int right = 0;
     for (int i = 0; i < 120; ++i)
     {
@@ -357,6 +378,7 @@ TEST(PersonTracker, TheBoxHeightGivesTheDistanceWithoutDepth)
     EXPECT_EQ(frame.items[0].id, 1);
 }
 
+// -----------------------------------------------------------------------------
 TEST(Localization, RecoversTheRobotPoseFromALandmark)
 {
     robotik::Pose const robot{

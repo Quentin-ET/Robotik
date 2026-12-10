@@ -6,10 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file MissionSpec.hpp
-/// What the robots of a cell must do, written in C++: the controller (a
-/// behavior tree or a planner goal), the faults, the trajectories, where the
-/// beliefs come from, the story of the people, and the parameters of the
-/// scenario logic.
+/// Describes the job for the robots: how they decide, their saved paths,
+/// possible failures, information sources, story and other settings.
 ///
 /// Plain data next to a @ref robotik::CellDesc (what exists): a program
 /// fills it in a few lines, or the Package layer reads it from a scenario
@@ -26,13 +24,14 @@
 
 #include "RobotIK/Autonomy/Planning/PlannerSpec.hpp"
 #include "RobotIK/Cell/CellDesc.hpp"
+#include "RobotIK/Common/Condition.hpp"
 #include "RobotIK/Common/Config.hpp"
 #include "RobotIK/Common/Math.hpp"
 #include "RobotIK/Common/Result.hpp"
-#include "RobotIK/Robot/Fidelity.hpp"
-#include "RobotIK/Robot/Trajectory.hpp"
 #include "RobotIK/Mission/Faults.hpp"
 #include "RobotIK/Mission/Story/StorySpec.hpp"
+#include "RobotIK/Robot/Fidelity.hpp"
+#include "RobotIK/Robot/Trajectory.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -45,6 +44,43 @@
 
 namespace robotik
 {
+
+// ****************************************************************************
+/// The value of one input of the scenario for this run.
+///
+/// An input is what changes from one run of a scenario to the next (when
+/// the visitor arrives, whether the host is here). The scenario file
+/// declares it, the run chooses its value (`robotik-run --input`, an
+/// experiment), and the conditions read it with @c (input x) or
+/// @c (input x value) (doc/reference/scenario-file.md, Inputs).
+// ****************************************************************************
+struct InputValue
+{
+    /// As written: @c "name_host", @c "600", @c "true".
+    std::string text;
+    /// The number, or 1 and 0 for @c true and @c false; none for a text.
+    std::optional<double> number;
+    /// The values a @c one_of allows; empty for a range.
+    std::vector<std::string> choices;
+};
+
+/// The inputs of a run, by name.
+using InputValues = std::map<std::string, InputValue, std::less<>>;
+
+// ----------------------------------------------------------------------------
+/// The query @c input on these values: @c (input x) is the number of @c x,
+/// @c (input x value) is 1 when @c x is @c value, else 0.
+///
+/// @code
+/// robotik::ConditionVocabulary vocabulary;
+/// vocabulary.queries.push_back(robotik::inputQuery(inputs));
+/// // (implies (input host_here true) (< (input arrival) 900))
+/// @endcode
+/// @param p_inputs The values; must outlive the query.
+/// @return The query. It refuses at compile time an unknown input, a value
+///   that the @c one_of does not list, and @c (input x) on a text.
+// ----------------------------------------------------------------------------
+[[nodiscard]] ConditionQuery inputQuery(InputValues const& p_inputs);
 
 // ****************************************************************************
 /// The strategy driving the robot: a behavior tree, a planner goal, or
@@ -79,7 +115,6 @@ struct ControllerSpec
     std::optional<PlannerSpec> planner;
 };
 
-
 // ****************************************************************************
 /// How the true position is degraded at the @c noisy_truth level.
 ///
@@ -92,22 +127,20 @@ struct ControllerSpec
 struct TruthNoise
 {
     /// Gaussian noise on each axis (m).
-    double sigma = 0.0;
+    Length sigma{ 0.0 };
     /// Chance that an object is not seen at a step, in [0, 1].
     double dropout = 0.0;
     /// Objects farther than this from every robot base are not seen (m).
-    double range = std::numeric_limits<double>::infinity();
+    Length range{ std::numeric_limits<double>::infinity() };
 };
 
 // ****************************************************************************
 /// Section @c perception: of a scenario (see @ref PerceptionFidelity).
 ///
-/// It says, object by object, where the beliefs of the robots come from:
-/// the detectors on the camera images (@c sensed), or the truth copied by
-/// the cell as a mock of the detectors (@c truth, @c noisy_truth). A test
-/// of a skill uses the mock to leave the vision out; a test of the vision
-/// does not. The run report writes the level of each run, so a result
-/// obtained with the mock is never taken for one obtained with the camera.
+/// Choose the source of each object estimate. @c sensed uses camera detectors.
+/// @c truth and @c noisy_truth generate estimates from the simulated world.
+/// These sources let a skill test run without image recognition. A camera test
+/// must use camera input. The report records the source used by each run.
 // ****************************************************************************
 struct PerceptionSpec
 {
@@ -134,7 +167,6 @@ struct PerceptionSpec
 [[nodiscard]] PerceptionFidelity fidelityOf(PerceptionSpec const& p_perception,
                                             std::string_view p_id,
                                             bool p_blind);
-
 
 // ****************************************************************************
 /// Section @c physics: of a scenario.
@@ -164,10 +196,18 @@ struct MissionSpec
     PerceptionSpec perception;
     /// Where the base pose the skills read comes from (every robot).
     LocalizationFidelity localization = LocalizationFidelity::Truth;
+    /// What the microphones give of a sentence: the words, or the words
+    /// and their meaning.
+    HearingFidelity hearing = HearingFidelity::Text;
+    /// The hour at the start of each run of the simulated clock, as the
+    /// time since midnight (@c clock: @c { time_of_day: "09:40" }).
+    Seconds start_of_day{ 0.0 };
     /// What the actors of the world do (see StorySpec.hpp).
     StorySpec story;
     /// Values the scenario logic reads (gains, model choices...).
     ConfigNode parameters;
+    /// The inputs of the scenario, with their value for this run.
+    InputValues inputs;
 };
 
 // ----------------------------------------------------------------------------
@@ -180,7 +220,7 @@ struct MissionSpec
 /// posture only on robots and tools; an attachment names another entity
 /// (a tool lands its tool_mount on the flange of a robot, one tool per
 /// robot, two levels of nesting at most); a tool touches other entities;
-/// device names are unique in the world (one resource manager).
+/// device names are unique on their robot (resource @c <robot>.<device>).
 ///
 /// @code
 /// robotik::CellDesc world;   // no entity
@@ -188,13 +228,13 @@ struct MissionSpec
 /// // checked.error() == "world: an entity of type robot is required"
 /// @endcode
 ///
-/// It does not open the model files: a missing URDF is found when the robot
-/// is built. The id of the world is optional here (the file reader asks
-/// for it).
+/// This check does not open robot model files. A missing file is reported when
+/// the robot is built. A world id is optional here; the file reader requires
+/// one.
 /// @param p_world The world to check.
 /// @return Fails with the first broken rule, named by world and entity.
 // ----------------------------------------------------------------------------
-[[nodiscard]] Result<void>
-validate(CellDesc const& p_cell, MissionSpec const& p_mission);
+[[nodiscard]] Result<void> validate(CellDesc const& p_cell,
+                                    MissionSpec const& p_mission);
 
 } // namespace robotik

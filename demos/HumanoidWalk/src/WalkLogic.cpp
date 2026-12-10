@@ -8,12 +8,12 @@
 #include "WalkLogic.hpp"
 #include "WalkSkills.hpp"
 
-#include "RobotIK/Common/Config.hpp"
 #include "RobotIK/Backends/Mujoco/MujocoBackend.hpp"
-#include "RobotIK/Robot/SceneView.hpp"
-#include "RobotIK/Robot/Sensors/Image.hpp"
+#include "RobotIK/Common/Config.hpp"
 #include "RobotIK/Common/Metrics.hpp"
 #include "RobotIK/Mission/Mission.hpp"
+#include "RobotIK/Robot/SceneView.hpp"
+#include "RobotIK/Robot/Sensors/Image.hpp"
 
 #include <cmath>
 #include <limits>
@@ -33,6 +33,7 @@
 #define GROUND_SIZE_M 12U
 #define GROUND_TILE_M 1U
 
+// -----------------------------------------------------------------------------
 robotik::Seconds WalkLogic::physicsStep()
 {
     return robotik::Seconds(PHYSICS_STEP_S);
@@ -42,9 +43,8 @@ robotik::Seconds WalkLogic::physicsStep()
 void WalkLogic::setup(robotik::Mission& p_mission, robotik::SceneView* p_view)
 {
     robotik::CellDesc const& cell = p_mission.cell().getDesc();
-    m_base = robotik::firstRobot(cell).id + "." + BASE_LINK;
-    std::filesystem::path const& urdf =
-        robotik::firstRobot(cell).model;
+    m_base = robotik::onlyRobot(cell).id + "." + BASE_LINK;
+    std::filesystem::path const& urdf = robotik::onlyRobot(cell).model;
     WalkContract contract =
         WalkContract::load(urdf.parent_path() / "walk.yaml");
 
@@ -64,13 +64,14 @@ void WalkLogic::setup(robotik::Mission& p_mission, robotik::SceneView* p_view)
     robotik::RobotRuntime& robot = p_mission.cell().runtime();
     robot.connect(std::move(physics));
 
-    // The PD gains of the policy, no slew: the policy targets are smooth.
+    // Use the motor gains of the learned controller. Apply its smooth targets
+    // directly, without another target speed limit.
     WalkBody body{ {}, IMU_NAME };
     robotik::JointSet& joints = robot.robot().getJoints();
     for (std::size_t i = 0; i < contract.joints.size(); ++i)
     {
         robotik::JointId const id = joints.require(contract.joints[i]);
-        robotik::JointGains& gains = joints.gains(id);
+        robotik::JointGains& gains = joints.getGains(id);
         gains.kp = contract.kp[i];
         gains.kd = contract.kd[i];
         gains.speed_ratio = std::numeric_limits<double>::infinity();
@@ -80,9 +81,12 @@ void WalkLogic::setup(robotik::Mission& p_mission, robotik::SceneView* p_view)
     }
 
     robotik::ConfigNode const& parameters = p_mission.getSpec().parameters;
-    m_command = { robotik::require(parameters.number("vx", 0.3)),
-                  robotik::require(parameters.number("vy", 0.0)),
-                  robotik::require(parameters.number("yaw_rate", 0.3)) };
+    m_command = { robotik::require(
+                      parameters.quantity("vx", robotik::LinearVelocity(0.3))),
+                  robotik::require(
+                      parameters.quantity("vy", robotik::LinearVelocity(0.0))),
+                  robotik::require(parameters.quantity(
+                      "yaw_rate", robotik::AngularVelocity(0.3))) };
     robotik::Seconds const stand(
         robotik::require(parameters.number("stand_duration", 1.0)));
     robotik::Seconds const walk(
@@ -116,22 +120,22 @@ void WalkLogic::paintGround(robotik::SceneView& p_view)
     constexpr std::uint32_t PIXELS = 8U;
     robotik::Image ground(
         TILES * PIXELS, TILES * PIXELS, robotik::PixelFormat::RGB8);
-    std::span<std::uint8_t> bytes = ground.bytes();
-    for (std::uint32_t row = 0; row < ground.height(); ++row)
+    std::span<std::uint8_t> bytes = ground.getBytes();
+    for (std::uint32_t row = 0; row < ground.getHeight(); ++row)
     {
-        for (std::uint32_t column = 0; column < ground.width(); ++column)
+        for (std::uint32_t column = 0; column < ground.getWidth(); ++column)
         {
             bool const dark = ((row / PIXELS) + (column / PIXELS)) % 2U == 0U;
             std::uint8_t const level = dark ? 96U : 140U;
-            std::size_t const at = 3U * (row * ground.width() + column);
+            std::size_t const at = 3U * (row * ground.getWidth() + column);
             bytes[at] = level;
             bytes[at + 1U] = level;
             bytes[at + 2U] = static_cast<std::uint8_t>(level + 8U);
         }
     }
-    p_view.ground(ground,
-                  static_cast<double>(GROUND_SIZE_M),
-                  static_cast<double>(GROUND_SIZE_M));
+    p_view.paintGround(ground,
+                       robotik::Length(static_cast<double>(GROUND_SIZE_M)),
+                       robotik::Length(static_cast<double>(GROUND_SIZE_M)));
 }
 
 // ----------------------------------------------------------------------------
@@ -167,7 +171,7 @@ void WalkLogic::observe(robotik::Mission const& p_mission,
         m_distance += std::hypot(x - m_last_x, y - m_last_y);
         m_yaw_turned +=
             std::remainder(yaw - m_last_yaw, 2.0 * std::numbers::pi);
-        double const now = p_mission.time().value();
+        double const now = p_mission.cell().time().value();
         if (m_path.empty() || now >= m_next_sample)
         {
             m_path.push_back({ x, y });
@@ -205,15 +209,18 @@ double WalkLogic::radius() const
     return sum / static_cast<double>(m_path.size());
 }
 
+// -----------------------------------------------------------------------------
 double WalkLogic::turns() const
 {
     return std::abs(m_yaw_turned) / (2.0 * std::numbers::pi);
 }
 
+// -----------------------------------------------------------------------------
 double WalkLogic::commandedRadius() const
 {
-    return std::abs(m_command[2]) > 1e-6 ? std::abs(m_command[0] / m_command[2])
-                                         : 0.0;
+    return std::abs(m_command.yaw.value()) > 1e-6
+               ? std::abs(m_command.forward.value() / m_command.yaw.value())
+               : 0.0;
 }
 
 // ----------------------------------------------------------------------------

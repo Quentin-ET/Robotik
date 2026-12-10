@@ -17,6 +17,7 @@
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 CameraIntrinsics CameraIntrinsics::fromFov(std::uint32_t p_width,
                                            std::uint32_t p_height,
                                            Radians p_fov)
@@ -31,17 +32,20 @@ CameraIntrinsics CameraIntrinsics::fromFov(std::uint32_t p_width,
     return intrinsics;
 }
 
-Radians CameraIntrinsics::fov() const
+// -----------------------------------------------------------------------------
+Radians CameraIntrinsics::getFov() const
 {
     return Radians(2.0 * std::atan(0.5 * height / fy));
 }
 
-Vector3 CameraIntrinsics::ray(double p_u, double p_v) const
+// -----------------------------------------------------------------------------
+Vector3 CameraIntrinsics::getRay(double p_u, double p_v) const
 {
     return compages::vector::normalize(
         Vector3((p_u - cx) / fx, (p_v - cy) / fy, 1.0));
 }
 
+// -----------------------------------------------------------------------------
 std::optional<std::array<double, 2>>
 CameraIntrinsics::project(Vector3 const& p_point) const
 {
@@ -53,12 +57,14 @@ CameraIntrinsics::project(Vector3 const& p_point) const
                                   cy + fy * p_point.y / p_point.z };
 }
 
+// -----------------------------------------------------------------------------
 Camera::Camera(std::string p_name, CameraDesc p_config)
     : Sensor(std::move(p_name), p_config.frequency),
       m_config(std::move(p_config))
 {
 }
 
+// -----------------------------------------------------------------------------
 bool Camera::sample(RobotRuntime const& p_robot, Seconds p_now)
 {
     if (m_source == nullptr)
@@ -73,18 +79,19 @@ bool Camera::sample(RobotRuntime const& p_robot, Seconds p_now)
             : p_robot.robot().requireFramePose(m_config.parent) *
                   m_config.mount;
     m_frame.stamp = p_now;
-    m_frame.frame = name();
+    m_frame.frame = getName();
     if (!m_source->capture(*this, m_frame))
     {
         return false;
     }
-    m_frame.sequence = samples() + 1U;
+    m_frame.sequence = countSamples() + 1U;
     m_frame.valid = true;
 
-    if (m_config.noise > 0.0 && m_frame.rgb.format() != PixelFormat::Depth32F)
+    if (m_config.noise > 0.0 &&
+        m_frame.rgb.getFormat() != PixelFormat::Depth32F)
     {
         double const sigma = m_config.noise * 255.0;
-        for (std::uint8_t& channel : m_frame.rgb.bytes())
+        for (std::uint8_t& channel : m_frame.rgb.getBytes())
         {
             double const noisy = m_random.normal(channel, sigma);
             channel = static_cast<std::uint8_t>(std::clamp(noisy, 0.0, 255.0));

@@ -6,10 +6,9 @@
 // See LICENSING.md for details.
 
 /// @file PeopleDetectors.hpp
-/// The eyes of the reception robot on the camera images: find the people
-/// (YOLOX), then tell who each one is from the face (YuNet finds the face,
-/// SFace turns it into 128 numbers). They are stages of the perception
-/// pipeline of the mission, around the generic depth and tracker stages:
+/// Find people and identify their faces in camera images. YOLOX finds people.
+/// YuNet finds faces, and SFace describes each face with 128 numbers. These
+/// steps run alongside the mission depth estimator and person tracker:
 ///
 ///     YoloxPersons -> DepthEstimator -> PersonTracker -> FaceIdentity
 ///
@@ -26,7 +25,7 @@
 ///   are rendered, so a miss is possible (see the doc).
 #pragma once
 
-#include "RobotIK/Autonomy/Perception/Detector.hpp"
+#include "RobotIK/Autonomy/Perception/CameraDetector.hpp"
 
 #include <array>
 #include <filesystem>
@@ -48,14 +47,13 @@ struct ResizeTables;
 // ****************************************************************************
 /// Finds the people in the colour image with YOLOX (Apache-2.0).
 ///
-/// The image is scaled into a square of 416 pixels (grey borders), given to
-/// the network, and its answers are turned back into boxes of the image:
-/// each cell of the three grids (strides 8, 16, 32) proposes a box and a
-/// score; the boxes of the class @c person over @ref Settings::threshold
-/// are kept, then the boxes that cover a better one are dropped
-/// (non-maximum suppression).
+/// Resize the image to a 416-pixel square and add grey borders where needed.
+/// The network proposes boxes and scores on three grids, with strides 8, 16 and
+/// 32. Convert the boxes back to the original image coordinates. Keep @c person
+/// boxes above @ref Settings::threshold. Remove boxes that overlap a
+/// higher-scoring box too much. This removal is called non-maximum suppression.
 // ****************************************************************************
-class YoloxPersons final: public robotik::Detector
+class YoloxPersons final: public robotik::CameraDetector
 {
 public:
 
@@ -66,7 +64,7 @@ public:
         /// Time between two runs (s): the camera gives 30 images a second,
         /// the tracker predicts between two runs. 0.1 s: about 0.1 s of
         /// computing per simulated second.
-        double period = 0.1;
+        robotik::Seconds period{ 0.1 };
     };
 
     /// @param p_model The file yolox_nano.onnx (or yolox_s.onnx).
@@ -90,15 +88,13 @@ private:
 /// Tells who a tracked person is from the face (YuNet MIT + SFace
 /// Apache-2.0, from the OpenCV Zoo).
 ///
-/// YuNet finds the faces and five points (eyes, nose, mouth corners). A
-/// face inside the box of a tracked person is turned so that its five
-/// points fall on fixed places of a 112 pixel square (a similarity: turn,
-/// scale, move), and SFace gives 128 numbers for it. Two faces of the same
-/// person give a cosine near 1: a cosine of @ref Settings::match at least
-/// is the same person. A new face starts a new identity, named after the
-/// track where it was first seen.
+/// YuNet finds a face and five points: the eyes, nose and mouth corners.
+/// Rotate, resize and move the face into a 112-pixel square using these points.
+/// SFace then produces 128 numbers. Compare faces with their cosine score. A
+/// score of at least @ref Settings::match means the same person. Otherwise
+/// create a new identity, named after the track where the face first appeared.
 // ****************************************************************************
-class FaceIdentity final: public robotik::Detector
+class FaceIdentity final: public robotik::CameraDetector
 {
 public:
 
@@ -108,7 +104,7 @@ public:
         float match = 0.363F;        ///< Cosine of the same person (SFace).
         int min_face = 24;           ///< Smallest face width (pixels).
         /// Time between two searches of faces (s), while a track has none.
-        double period = 0.5;
+        robotik::Seconds period{ 0.5 };
     };
 
     /// @param p_faces The file of YuNet; @param p_embedder the file of SFace.
@@ -133,8 +129,8 @@ private:
 
     struct Face
     {
-        std::array<float, 4> box;      ///< x0, y0, x1, y1 (pixels).
-        std::array<float, 10> points;  ///< Five points x, y.
+        std::array<float, 4> box;     ///< x0, y0, x1, y1 (pixels).
+        std::array<float, 10> points; ///< Five points x, y.
         float score;
     };
 
@@ -145,9 +141,12 @@ private:
         int count;
     };
 
-    std::vector<Face> findFaces(robotik::Image const& p_image, Region const& p_region);
-    std::array<float, 128> embed(robotik::Image const& p_image, Face const& p_face);
-    int identify(std::array<float, 128> const& p_feature, int p_track,
+    std::vector<Face> findFaces(robotik::Image const& p_image,
+                                Region const& p_region);
+    std::array<float, 128> embed(robotik::Image const& p_image,
+                                 Face const& p_face);
+    int identify(std::array<float, 128> const& p_feature,
+                 int p_track,
                  robotik::Seconds p_now);
 
     std::unique_ptr<OnnxModel> m_faces;
@@ -156,9 +155,9 @@ private:
     std::vector<Identity> m_identities;
     /// Identity of each track already told.
     std::map<int, int> m_track_identity;
-    /// When each identity was last seen, and on which track: a person is
-    /// not in two places, so a face that looks like a person seen now on
-    /// another track is someone else.
+    /// Store when each identity was last seen and which track showed it. Do not
+    /// give the same identity to two people visible at once, even if their
+    /// faces look similar.
     std::map<int, std::pair<robotik::Seconds, int>> m_identity_seen;
     std::vector<float> m_input;
     std::unique_ptr<ResizeTables> m_tables;

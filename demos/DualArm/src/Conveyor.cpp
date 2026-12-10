@@ -7,8 +7,8 @@
 
 #include "Conveyor.hpp"
 
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
 #include "RobotIK/Mission/Mission.hpp"
 
 #include "Compages/World/World.hpp"
@@ -24,6 +24,7 @@ static constexpr double SPEED = 0.40;
 /// belt has no divider (m).
 static constexpr double TRANSFER = 0.11;
 
+// -----------------------------------------------------------------------------
 void Conveyor::carry(std::string p_part, std::vector<robotik::Vector3> p_path)
 {
     m_part = std::move(p_part);
@@ -32,11 +33,13 @@ void Conveyor::carry(std::string p_part, std::vector<robotik::Vector3> p_path)
     m_running = !m_path.empty();
 }
 
+// -----------------------------------------------------------------------------
 void Conveyor::stop()
 {
     m_running = false;
 }
 
+// -----------------------------------------------------------------------------
 void Conveyor::reset()
 {
     m_part.clear();
@@ -46,9 +49,11 @@ void Conveyor::reset()
     m_jammed = false;
 }
 
+// -----------------------------------------------------------------------------
 void Conveyor::simulate(robotik::RoboticCell& p_cell, robotik::Seconds p_dt)
 {
-    if (!m_running || m_jammed || !p_cell.robot().getResources().available(RESOURCE))
+    if (!m_running || m_jammed ||
+        !p_cell.getResources().isAvailable(RESOURCE))
     {
         return;
     }
@@ -102,13 +107,14 @@ ConveySkill::ConveySkill(Conveyor& p_conveyor,
 {
 }
 
-robotik::Status ConveySkill::tick(robotik::RobotContext& p_context,
+// -----------------------------------------------------------------------------
+robotik::Status ConveySkill::tick(robotik::CellContext& p_context,
                                   robotik::Seconds /*p_dt*/)
 {
     if (!m_started)
     {
         // The belt runs in the world frame, as the shared beliefs.
-        robotik::WorldModel const& beliefs = p_context.world_model;
+        robotik::Beliefs const& beliefs = p_context.beliefs;
         robotik::WorldObject const* part = beliefs.find(m_part);
         robotik::WorldObject const* feeder = beliefs.find(m_feeder);
         robotik::WorldObject const* zone = beliefs.find(m_zone);
@@ -134,7 +140,8 @@ robotik::Status ConveySkill::tick(robotik::RobotContext& p_context,
                                             : robotik::Status::RUNNING;
 }
 
-void ConveySkill::cancel(robotik::RobotContext& /*p_context*/)
+// -----------------------------------------------------------------------------
+void ConveySkill::cancel(robotik::CellContext& /*p_context*/)
 {
     m_conveyor.stop();
 }

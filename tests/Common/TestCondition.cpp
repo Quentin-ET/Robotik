@@ -11,6 +11,7 @@
 
 #include <stdexcept>
 
+// -----------------------------------------------------------------------------
 /// A vocabulary with two metrics and a query on two known boxes.
 static robotik::ConditionVocabulary vocabulary(int& p_calls)
 {
@@ -33,6 +34,7 @@ static robotik::ConditionVocabulary vocabulary(int& p_calls)
     return words;
 }
 
+// -----------------------------------------------------------------------------
 /// Metrics of one step.
 static robotik::Metrics metrics(double p_time, double p_laps)
 {
@@ -42,6 +44,7 @@ static robotik::Metrics metrics(double p_time, double p_laps)
     return table;
 }
 
+// -----------------------------------------------------------------------------
 TEST(Condition, ComparesAndCombines)
 {
     int calls = 0;
@@ -71,6 +74,39 @@ TEST(Condition, ComparesAndCombines)
     EXPECT_EQ(e.expected, ">= time (2)");
 }
 
+// -----------------------------------------------------------------------------
+TEST(Condition, ImpliesHoldsWhenItsPremiseIsFalse)
+{
+    int calls = 0;
+    robotik::ConditionVocabulary const words = vocabulary(calls);
+    robotik::Condition const c =
+        robotik::compileCondition("(implies (> laps 0) (< time 30))", words)
+            .take();
+    // No lap: nothing to check, it holds and says why.
+    robotik::Evaluation const vacuous =
+        robotik::evaluate(c, metrics(40.0, 0.0));
+    EXPECT_TRUE(vacuous.holds);
+    EXPECT_EQ(vacuous.expected, "premise false");
+    EXPECT_TRUE(robotik::evaluate(c, metrics(10.0, 1.0)).holds);
+    robotik::Evaluation const late = robotik::evaluate(c, metrics(40.0, 1.0));
+    EXPECT_FALSE(late.holds);
+    EXPECT_EQ(late.detail, "time = 40");
+    // A premise without answer is unknown, unless the conclusion holds.
+    robotik::Metrics no_laps;
+    no_laps.set("time", 40.0);
+    EXPECT_FALSE(robotik::evaluate(c, no_laps).known);
+    no_laps.set("time", 10.0);
+    EXPECT_TRUE(robotik::evaluate(c, no_laps).holds);
+
+    robotik::Result<robotik::Condition> const one =
+        robotik::compileCondition("(implies (> laps 0))", words);
+    ASSERT_FALSE(one);
+    EXPECT_NE(one.error().find("(implies a b) takes two conditions"),
+              std::string::npos)
+        << one.error();
+}
+
+// -----------------------------------------------------------------------------
 TEST(Condition, BareValueHoldsWhenNotZero)
 {
     int calls = 0;
@@ -83,6 +119,7 @@ TEST(Condition, BareValueHoldsWhenNotZero)
     EXPECT_EQ(e.expected, "!= 0");
 }
 
+// -----------------------------------------------------------------------------
 TEST(Condition, RefusesWhatItCannotMeasure)
 {
     int calls = 0;
@@ -108,6 +145,7 @@ TEST(Condition, RefusesWhatItCannotMeasure)
     EXPECT_NE(error("time < 30").find("one expression only"), std::string::npos);
 }
 
+// -----------------------------------------------------------------------------
 TEST(Condition, MissingMetricIsUnknownNotZero)
 {
     int calls = 0;

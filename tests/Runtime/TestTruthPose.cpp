@@ -11,12 +11,13 @@
 
 #include "RobotIK/Mission/StandaloneMission.hpp"
 
+// -----------------------------------------------------------------------------
 TEST(TruthPose, APropTurnedInTheWorldReportsItsRotation)
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::EntityDesc box;
     box.id = "box";
     box.type = robotik::EntityDesc::Type::Prop;
@@ -39,12 +40,13 @@ TEST(TruthPose, APropTurnedInTheWorldReportsItsRotation)
                 1e-5);
 }
 
+// -----------------------------------------------------------------------------
 TEST(TruthPose, ATruthBeliefIsTheBodyOfThisStep)
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::EntityDesc cube;
     cube.id = "cube";
     cube.type = robotik::EntityDesc::Type::Prop;
@@ -67,7 +69,7 @@ TEST(TruthPose, ATruthBeliefIsTheBodyOfThisStep)
     }
     double const truth = mission.cell().requirePose("cube").position.z;
     ASSERT_LT(truth, 1.0 - 0.01) << "the cube falls in rigid physics";
-    robotik::WorldObject const* belief = mission.worldModel().find("cube");
+    robotik::WorldObject const* belief = mission.getBeliefs().find("cube");
     ASSERT_NE(belief, nullptr);
     EXPECT_NEAR(belief->position.z, truth, 1e-6)
         << "the belief stamped now must hold the pose of now";

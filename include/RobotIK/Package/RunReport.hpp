@@ -6,8 +6,8 @@
 // See LICENSING.md for details.
 
 /// @file RunReport.hpp
-/// What a finished run leaves behind: outcome, verdicts and metrics, with
-/// what is needed to replay it (scenario, case, seed).
+/// Saves how a run ended, its checks and measurements, and the information
+/// needed to repeat it.
 ///
 /// @par Contract
 /// - Promises: a report tells how real the run was (physics and perception
@@ -41,7 +41,7 @@ class Simulation;
 struct PlanSummary
 {
     /// Simulated time of the search (s).
-    double time = 0.0;
+    Seconds time{ 0.0 };
     /// "start", or what went wrong with the previous plan.
     std::string cause;
     /// Solved, Unsolvable, NoPlanFound, TimedOut or Invalid.
@@ -51,7 +51,7 @@ struct PlanSummary
     /// Number of states the search expanded.
     std::size_t expanded = 0;
     /// Time spent planning (wall clock).
-    double milliseconds = 0.0;
+    Seconds elapsed{ 0.0 };
 };
 
 // ****************************************************************************
@@ -94,10 +94,13 @@ struct RunRecord
     std::string scenario;
     /// Seed of the run: replay with it.
     std::uint64_t seed = 0;
+    /// Name and value of each input of the scenario: replay with them
+    /// (@c robotik-run @c --input name=value).
+    std::vector<std::pair<std::string, std::string>> inputs;
     /// How the run ended (e.g. "controller succeeded", "timeout").
     std::string outcome;
     /// Simulated time at the end (s).
-    double time = 0.0;
+    Seconds time{ 0.0 };
     /// True when every assertion holds.
     bool passed = false;
     /// The simulator gave the beliefs of a prop or more (see
@@ -109,6 +112,9 @@ struct RunRecord
     /// Where the base the skills read comes from: "truth" (a mock) or
     /// "plugin" (see @ref LocalizationFidelity).
     std::string localization;
+    /// What the microphones gave: "text", or "meaning" (a mock of the
+    /// understanding, see @ref HearingFidelity).
+    std::string hearing;
     /// Physics fidelity, e.g. "abstract" or "abstract, red_cube: rigid":
     /// never compare metrics of runs at different levels.
     std::string physics;

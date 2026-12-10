@@ -11,7 +11,7 @@
 #pragma once
 
 #include "RobotIK/Common/Math.hpp"
-#include "RobotIK/Autonomy/Skills/Skill.hpp"
+#include "RobotIK/Autonomy/Skills/CellSkill.hpp"
 
 #include <string>
 #include <vector>
@@ -84,7 +84,7 @@ private:
 /// feeder, across to the lane of the zone, and down the lane to the believed
 /// centre of the zone.
 // ****************************************************************************
-class ConveySkill final: public robotik::Skill
+class ConveySkill final: public robotik::CellSkill
 {
 public:
 
@@ -98,9 +98,9 @@ public:
         m_started = false;
     }
 
-    robotik::Status tick(robotik::RobotContext& p_context,
+    robotik::Status tick(robotik::CellContext& p_context,
                          robotik::Seconds p_dt) override;
-    void cancel(robotik::RobotContext& p_context) override;
+    void cancel(robotik::CellContext& p_context) override;
 
 private:
 

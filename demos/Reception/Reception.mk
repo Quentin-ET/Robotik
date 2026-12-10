@@ -27,13 +27,13 @@ RECEPTION_SOLDIER_SHA256 := dfb230fc1f942f259dd00281a1186953ad602fc5d69067ce63e2
 RECEPTION_SOLDIER_LOCAL := $(firstword $(wildcard $(COMPAGES_DATA_PATH)/Soldier.glb \
     $(HOME)/MyGithub/Compages/external/Compages-data/Soldier.glb))
 
-# The people (woman, man, child) are made with MakeHuman, by Blender and MPFB:
-#   make reception-people
-# It downloads three CC0 asset packs of MakeHuman once into RECEPTION_PACKS
-# (the system assets, 280 MB, and the face units and visemes, 0.5 MB),
-# installs them in MPFB, and writes data/people/<name>.glb with the clips of
-# Soldier.glb. Without them, Soldier.glb stands in. Other packs (clothes,
-# skins) dropped into RECEPTION_PACKS are installed too.
+# Create the woman, man and child models with MakeHuman, Blender and MPFB by
+# running make reception-people. Download three CC0 MakeHuman packages once
+# into RECEPTION_PACKS: system assets, 280 MB, and face units and mouth
+# shapes, 0.5 MB. Install them in MPFB. Write data/people/<name>.glb with
+# Soldier.glb animations. Use Soldier.glb as a replacement when the models are
+# absent. Also install extra clothes or skin packages placed in
+# RECEPTION_PACKS.
 RECEPTION_PEOPLE := $(addprefix $(RECEPTION_DIR)/data/people/,woman.glb man.glb child.glb)
 RECEPTION_PACKS ?= $(HOME)/.cache/robotik/mpfb-packs
 RECEPTION_PACK_URLS := \
@@ -76,9 +76,15 @@ $(RECEPTION_SOLDIER):
 	$(if $(RECEPTION_SOLDIER_LOCAL),cp $(RECEPTION_SOLDIER_LOCAL) $@,curl -fsSL -o $@ $(RECEPTION_SOLDIER_URL))
 	@echo "$(RECEPTION_SOLDIER_SHA256)  $@" | sha256sum -c --quiet - || (rm -f $@; false)
 
+# The people made by make reception-people are in Compages-data/people/:
+# copied from there when it is cloned, else Soldier.glb stands in.
+RECEPTION_PEOPLE_LOCAL = $(firstword $(wildcard $(COMPAGES_DATA_PATH)/people/$(notdir $@) \
+    $(HOME)/MyGithub/Compages/external/Compages-data/people/$(notdir $@)))
+
 $(RECEPTION_PEOPLE): | $(RECEPTION_SOLDIER)
-	@echo "*** $(notdir $@): Soldier.glb stands in (make reception-people makes it with MakeHuman)"
-	@cp $(RECEPTION_SOLDIER) $@
+	$(if $(RECEPTION_PEOPLE_LOCAL),cp $(RECEPTION_PEOPLE_LOCAL) $@,\
+	    @echo "*** $(notdir $@): Soldier.glb stands in (make reception-people makes it with MakeHuman)"; \
+	    cp $(RECEPTION_SOLDIER) $@)
 
 .PHONY: reception-people
 reception-people: $(RECEPTION_SOLDIER) $(RECEPTION_CLIPS)
@@ -88,4 +94,5 @@ reception-people: $(RECEPTION_SOLDIER) $(RECEPTION_CLIPS)
 	blender -b --python $(RECEPTION_DIR)/people/make_people.py -- \
 	    --people $(RECEPTION_DIR)/people/people.json --packs $(RECEPTION_PACKS) \
 	    --clips $(RECEPTION_CLIPS) --out $(RECEPTION_DIR)/data/people
+	python3 $(RECEPTION_DIR)/people/compress_glb.py $(RECEPTION_PEOPLE)
 	$(MAKE) robotik_reception

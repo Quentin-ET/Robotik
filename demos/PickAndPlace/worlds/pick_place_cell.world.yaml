@@ -1,28 +1,14 @@
-# A 6-axis arm, a wrist camera and a vacuum cup, a cube to move and an open
-# box. Each sensor and actuator is a resource of the same name, reserved by
-# the skills and disabled by faults. Z-up, metres, radians.
+# A six-axis arm uses a wrist camera and suction cup to move a cube into an
+# open box. Each sensor and active device has a named resource. Skills reserve
+# these resources; faults make them unavailable. Coordinates use Z up, metres
+# and radians.
 world:
   id: pick_place_cell
 
   entities:
+    # The arm, its home and its wrist camera (data/packs/robotik.robots.generic.arm6).
     - id: robot
-      type: robot
-      model: robotik.robots.robot_6axis
-      # The tool points down.
-      home: { joint1: 0.0, joint2: 0.3, joint3: 1.3, joint4: 0.0, joint5: 1.54, joint6: 0.0 }
-      sensors:
-        wrist_camera:
-          type: camera            # camera | rgbd
-          parent: link6
-          # Optical frame (z forward, x right, y down) in the parent link frame.
-          position: [0.05, 0.0, 0.0]
-          rpy: [0.0, 0.0, 0.0]
-          fov: 70                 # vertical, degrees
-          resolution: [320, 240]
-          frequency: 15           # Hz
-          noise: 0.01             # gaussian, fraction of the color range
-      actuators:
-        arm: { type: joint_group }   # no joints listed: every joint
+      use: robotik.robots.generic.arm6.arm_6axis_camera
 
     # The mounted tool brings its actuator. The others wait in storage; the
     # simulator can swap them.

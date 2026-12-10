@@ -38,7 +38,7 @@ A skill sees only the `RobotContext`:
 struct RobotContext
 {
     Robot& robot;              // joints, sensors, actuators, resources, kinematics
-    WorldModel& world_model;   // what the robot believes about the objects
+    Beliefs& beliefs;   // what the robot believes about the objects
     Seconds time{};            // robot clock at the start of the tick
     Seconds dt{};              // duration of the tick
     std::span<Robot* const> team{}; // every robot of the world; empty for a robot alone
@@ -55,7 +55,7 @@ There is **no simulator in there**. A skill cannot tell MuJoCo from a real robot
 | `Stop` | `StopSkill` | Added by every simulation. Reserves **all** actuators with the highest priority and holds the joints: an emergency stop. It never ends by itself (always `RUNNING`). One per robot, `left.Stop`, when the world has several |
 | — | `MoveJointSkill(joint, target)` | One joint to an angle |
 | — | `MoveJointsSkill(posture)` | Several joints: `JointPosture{ .angles = { { "joint1", 0.5_rad } } }` (angles for the joints that turn, `.lengths` for those that slide) |
-| — | `MoveTCPSkill(frame)` + `goal(pose)` | A frame to a pose (IK once per goal). Useful **inside** your own skills |
+| — | `MoveTCPSkill(frame)` + `setGoal(pose)` | A frame to a pose (IK once per goal). Useful **inside** your own skills |
 
 Pick-and-place skills (`DetectSkill`, `ApproachSkill`, `GraspSkill`, `ReleaseSkill`) are in `demos/PickAndPlace/src`.
 
@@ -91,7 +91,7 @@ Do this in `ScenarioLogic::setup`. The simulation then makes every skill a behav
 | `wait` | `true`: wait while a resource is busy or a precondition is false. `false`: fail at once |
 | `cancellable` | `false` forbids preemption |
 | `preconditions` | Conditions checked before the start. The text is shown when the skill is blocked |
-| `robot` | Id of the robot the skill drives (`left`); empty: the first robot. The skill gets the `RobotContext` of that robot |
+| `robot` | Id of the robot the skill drives (`left`). The skill gets the `RobotContext` of that robot. Empty: the skill drives no robot (a belt) and reads the shared beliefs, or it drives the robot of a cell that has one |
 
 ### 👥 Several robots
 
@@ -104,7 +104,24 @@ skills.add<HoverSkill>(describe(id + ".Hover(" + part + ")", id, arm), part, Len
 
 - The resources are shared by the robots: a skill may hold an arm of each (a move of both arms at once).
 - `p_context.team` lists every robot: a skill reads what the others measure of themselves (joints, tool pose), as a real cell shares it on its network. The drill of the DualArm tray follows the tool of the carrying arm this way. Command another robot only with its resources held.
-- The beliefs are in the world frame: bring them into the base of your robot with `p_context.robot.getBase().pose.inverse() * belief`.
+- The beliefs are in the world frame: bring them into the base of your robot with `toBase(p_context, belief)`.
+- A skill that names no robot runs on the only robot of the cell; with several robots, the scheduler throws. No robot is implicit.
+
+### 🏭 Skills of the cell
+
+A belt that carries a part between two arms belongs to neither of them. Such a skill derives from `CellSkill` and gets the `CellContext`: the beliefs, the time, the robots (read only) and the devices of the cell, with no robot. It leaves `robot` empty and has no precondition. From `demos/DualArm/src/Conveyor.hpp`:
+
+```cpp
+class ConveySkill final: public robotik::CellSkill
+{
+public:
+    robotik::Status tick(robotik::CellContext& p_context,
+                         robotik::Seconds p_dt) override;
+    void cancel(robotik::CellContext& p_context) override;
+};
+```
+
+The planner, its observers and the conditions of a tree read the same context (`Mission::getCellContext()`). Why: [Cells and factories](10-cells-and-factories.md).
 
 ## 🔒 Resources
 
@@ -255,7 +272,7 @@ A robot among people must change what it does when the world changes. A visitor 
 | A task | A skill |
 | Two characters that want the same thing | Two skills that want the same [resource](#-resources): the scheduler chooses by priority |
 | The schedule played when one fails | A `Selector`, and `<skill>.failure` on the blackboard |
-| The memory of the character | The beliefs (`WorldModel`) and the facts the robot wrote (`WorldModel::remember`) |
+| The memory of the character | The beliefs (`Beliefs`) and the facts the robot wrote (`Beliefs::remember`) |
 
 A `Condition` named by a text in parentheses reads the beliefs of the robot, never the truth of the simulation. The text uses the [notation of the conditions](../reference/scenario-file.md#-conditions), with these queries on the beliefs:
 
@@ -299,7 +316,7 @@ The split *tree / scheduler / skill* leaves room for higher layers. None of them
 ![From an intent to the motors: goal, planner, behavior tree, skills and scheduler, robot API.](../images/decision-layers.svg)
 
 - **GOAP / PDDL** would build the sequence of skills from a goal and from the skill preconditions.
-- **Prolog** could answer questions like `reachable(arm, red_cube)` to check preconditions or enrich the WorldModel.
+- **Prolog** could answer questions like `reachable(arm, red_cube)` to check preconditions or enrich the Beliefs.
 - **An LLM** would stay at the level of intent: it never drives the motors.
 
 Why keep the tree when a planner exists? A plan is ideal; the world is not. `MoveTo(box)` can fail because something blocks the path, the grasp slipped, or a sensor failed. The tree reacts: retry, fall back, re-plan, abort.

@@ -28,7 +28,7 @@ The [glossary](../reference/glossary.md#-planning) defines these words, and [The
 Run the scenario `pick_and_place_pddl` with `--trace`:
 
 ```bash
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_pddl.scenario.yaml --trace
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_pddl.scenario.yaml --trace
 ```
 
 ```text
@@ -150,7 +150,7 @@ p_domain.observe("seen",
                  [](RobotContext const& p_context, Args p_args)
                  {
                      robotik::WorldObject const* object =
-                         p_context.world_model.find(p_args[0]);
+                         p_context.beliefs.find(p_args[0]);
                      return robotik::truth(object != nullptr &&
                                            observed(*object));
                  });
@@ -163,7 +163,7 @@ p_domain.bind(
 p_domain.bind("place", { "Transit({1})", "Approach({1})", "Release" });
 ```
 
-The observer receives a `RobotContext`, as a skill does. It looks for the object in `world_model`, the beliefs of the robot. If the robot has no belief about the object, the fact is false.
+The observer receives a `RobotContext`, as a skill does. It looks for the object in `beliefs`, the beliefs of the robot. If the robot has no belief about the object, the fact is false.
 
 In a binding, `{0}` is the first parameter of the action and `{1}` the second one. For `(place red_cube box)`, `Transit({1})` is the skill `Transit(box)`.
 
@@ -190,7 +190,7 @@ The scenario `pick_and_place_pddl_faults` is the same mission, with faults. The 
 `replan` allows five new plans, with 0.5 s of simulated time between two plans. Run it:
 
 ```bash
-./build/linux-gcc-debug/bin/RobotIK-Headless build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_pddl_faults.scenario.yaml --trace
+./build/linux-gcc-debug/bin/robotik-run build/linux-gcc-debug/lib/robotik/plugins/PickAndPlace/scenarios/pick_and_place_pddl_faults.scenario.yaml --trace
 ```
 
 ```text

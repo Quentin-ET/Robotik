@@ -7,9 +7,9 @@
 
 #include "RobotIK/Cell/Grasp/GraspModel.hpp"
 
+#include "RobotIK/Cell/Grasp/ContainerBounds.hpp"
 #include "RobotIK/Robot/Components/Objects.hpp"
 #include "RobotIK/Robot/RobotRuntime.hpp"
-#include "RobotIK/Cell/Grasp/ContainerBounds.hpp"
 
 #include "Compages/World/World.hpp"
 #include "RobotIK/Common/Math.hpp"
@@ -25,12 +25,14 @@ static constexpr Length RELEASE_FLOOR_LIFT{ 1e-4 };
 /// Extra reach beyond the outer walls when choosing a bin to drop into.
 static constexpr Length OUTER_FOOTPRINT_SLACK{ 0.05 };
 
+// -----------------------------------------------------------------------------
 static Vector3 positionOf(compages::world::Entity p_entity)
 {
     auto const at = p_entity.position();
     return { at.x, at.y, at.z };
 }
 
+// -----------------------------------------------------------------------------
 /// Bodies of the physics backend are not props: suction does not move them.
 static bool simulated(compages::world::Entity p_entity)
 {
@@ -38,6 +40,7 @@ static bool simulated(compages::world::Entity p_entity)
            p_entity.find<ecs::Decoration>() != nullptr;
 }
 
+// -----------------------------------------------------------------------------
 /// Height of the support below @p_at: a container floor or the ground (z = 0).
 static Length supportBelow(compages::world::World& p_world, Vector3 const& p_at)
 {
@@ -63,6 +66,7 @@ static Length supportBelow(compages::world::World& p_world, Vector3 const& p_at)
     return floor;
 }
 
+// -----------------------------------------------------------------------------
 /// Final pose after vacuum off: the nearest open box under the object, or the
 /// support below it (container floor, otherwise the ground).
 static Vector3 settle(compages::world::World& p_world,
@@ -89,9 +93,9 @@ static Vector3 settle(compages::world::World& p_world,
                 scene::dropInto(p_object,
                                 center,
                                 p_at,
-                                half_z,
-                                RELEASE_FLOOR_LIFT.value(),
-                                OUTER_FOOTPRINT_SLACK.value());
+                                Length(half_z),
+                                RELEASE_FLOOR_LIFT,
+                                OUTER_FOOTPRINT_SLACK);
             if (!pose)
             {
                 return;
@@ -113,6 +117,7 @@ static Vector3 settle(compages::world::World& p_world,
     return p_at;
 }
 
+// -----------------------------------------------------------------------------
 /// Nearest graspable cube whose top or bottom face is within
 /// @ref VACUUM_CONTACT_DISTANCE: a cup takes it from above or from below.
 static compages::world::EntityId touched(compages::world::World& p_world,
@@ -140,6 +145,7 @@ static compages::world::EntityId touched(compages::world::World& p_world,
     return found;
 }
 
+// -----------------------------------------------------------------------------
 void HeldObjects::hold(RobotRuntime& p_robot,
                        VacuumGripper& p_gripper,
                        compages::world::EntityId p_object)
@@ -153,17 +159,19 @@ void HeldObjects::hold(RobotRuntime& p_robot,
     p_robot.measureHolding(p_gripper, true);
 }
 
+// -----------------------------------------------------------------------------
 void HeldObjects::drop(RobotRuntime& p_robot, VacuumGripper& p_gripper)
 {
     m_held.erase(&p_gripper);
     p_robot.measureHolding(p_gripper, false);
 }
 
+// -----------------------------------------------------------------------------
 void AbstractGrasp::update(RobotRuntime& p_robot, HeldObjects& p_held)
 {
     compages::world::World& world = p_robot.getWorld();
     ActuatorSet& actuators = p_robot.robot().getActuators();
-    for (std::size_t i = 0; i < actuators.size(); ++i)
+    for (std::size_t i = 0; i < actuators.countDevices(); ++i)
     {
         auto* gripper = dynamic_cast<VacuumGripper*>(&actuators[i]);
         if (gripper == nullptr)
@@ -183,14 +191,14 @@ void AbstractGrasp::update(RobotRuntime& p_robot, HeldObjects& p_held)
             continue;
         }
 
-        if (gripper->suction() && !held_id.valid())
+        if (gripper->isSuctionOn() && !held_id.valid())
         {
             held_id = touched(world,
                               p_robot.getTrueBase().pose *
-                                  gripper->tip(p_robot.robot()));
+                                  gripper->getTip(p_robot.robot()));
             p_held.hold(p_robot, *gripper, held_id);
         }
-        else if (!gripper->suction() && held_id.valid())
+        else if (!gripper->isSuctionOn() && held_id.valid())
         {
             compages::world::Entity held = world.entity(held_id);
             p_held.drop(p_robot, *gripper);
@@ -212,7 +220,7 @@ void AbstractGrasp::update(RobotRuntime& p_robot, HeldObjects& p_held)
             }
             Length const half = shape->size[2] * 0.5;
             Vector3 const center = p_robot.getTrueBase().pose *
-                                   gripper->tip(p_robot.robot(), half);
+                                   gripper->getTip(p_robot.robot(), half);
             held.position(static_cast<float>(center.x),
                           static_cast<float>(center.y),
                           static_cast<float>(center.z));

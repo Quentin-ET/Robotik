@@ -8,18 +8,21 @@
 #include "RobotIK/Package/RunReport.hpp"
 
 #include "RobotIK/Autonomy/Planning/PlanExecutor.hpp"
-#include "RobotIK/Package/Simulation.hpp"
 #include "RobotIK/Mission/Story/Story.hpp"
+#include "RobotIK/Package/Simulation.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <ostream>
+#include <set>
 #include <sstream>
 
 namespace robotik
 {
 
+// -----------------------------------------------------------------------------
 /// Escapes a string as a JSON string.
 static std::string quoted(std::string_view p_text)
 {
@@ -57,6 +60,7 @@ static std::string quoted(std::string_view p_text)
     return result + "\"";
 }
 
+// -----------------------------------------------------------------------------
 /// Prints a finite number, or null when it is not.
 static std::string number(double p_value)
 {
@@ -69,6 +73,7 @@ static std::string number(double p_value)
     return stream.str();
 }
 
+// -----------------------------------------------------------------------------
 RunRecord captureRun(Simulation const& p_simulation,
                      std::string p_case,
                      std::vector<std::string> const& p_metrics)
@@ -77,12 +82,18 @@ RunRecord captureRun(Simulation const& p_simulation,
     record.case_id = std::move(p_case);
     record.scenario = p_simulation.scenario().mission.id;
     record.seed = p_simulation.seed().value;
+    for (auto const& [name, value] : p_simulation.scenario().mission.inputs)
+    {
+        record.inputs.emplace_back(name, value.text);
+    }
     record.outcome = toString(p_simulation.outcome());
-    record.time = p_simulation.time().value();
+    record.time = p_simulation.time();
     record.passed = p_simulation.passed();
-    record.oracle = p_simulation.mission().oracle();
-    record.perception = p_simulation.mission().perceptionSummary();
-    record.localization = toString(p_simulation.scenario().mission.localization);
+    record.oracle = robotik::hasOracle(p_simulation.mission());
+    record.perception = robotik::perceptionSummary(p_simulation.mission());
+    record.localization =
+        toString(p_simulation.scenario().mission.localization);
+    record.hearing = toString(p_simulation.scenario().mission.hearing);
     PhysicsSpec const& physics = p_simulation.scenario().cell.physics;
     record.physics = toString(physics.fidelity);
     for (auto const& [id, level] : physics.overrides)
@@ -100,7 +111,7 @@ RunRecord captureRun(Simulation const& p_simulation,
         for (PlanningRecord const& plan : planner->history())
         {
             PlanSummary entry;
-            entry.time = plan.time.value();
+            entry.time = plan.time;
             entry.cause = plan.cause;
             entry.result = toString(plan.result.status);
             for (GroundAction const& step : plan.result.steps)
@@ -108,7 +119,7 @@ RunRecord captureRun(Simulation const& p_simulation,
                 entry.steps.push_back(toString(Atom{ step.name, step.args }));
             }
             entry.expanded = plan.result.expanded;
-            entry.milliseconds = plan.result.milliseconds;
+            entry.elapsed = plan.result.elapsed;
             summary.plans.push_back(std::move(entry));
         }
     }
@@ -127,14 +138,118 @@ RunRecord captureRun(Simulation const& p_simulation,
     return record;
 }
 
+// -----------------------------------------------------------------------------
 bool passed(RunReport const& p_report)
 {
     return !p_report.runs.empty() &&
            std::ranges::all_of(p_report.runs,
-                               [](RunRecord const& p_run)
+                               [](RunRecord const& p_run) noexcept
                                { return p_run.passed; });
 }
 
+// -----------------------------------------------------------------------------
+/// Writes which values of each input the runs played, with the failed runs
+/// of each value, and the assertions that did not apply: where the failures
+/// gather, and what the runs did not test.
+static void writeCoverage(RunReport const& p_report, std::ostream& p_out)
+{
+    struct Played
+    {
+        std::string value;
+        std::size_t runs = 0U;
+        std::size_t failed = 0U;
+    };
+    std::vector<std::pair<std::string, std::vector<Played>>> inputs;
+    // An assertion is its place in the list of its scenario: two
+    // assertions may have the same text.
+    struct Ignored
+    {
+        std::string scenario;
+        std::size_t index = 0U;
+        std::string text;
+        std::size_t runs = 0U;
+        std::size_t not_applicable = 0U;
+    };
+    std::vector<Ignored> ignored;
+    std::set<std::string> scenarios;
+    for (RunRecord const& run : p_report.runs)
+    {
+        for (auto const& [name, value] : run.inputs)
+        {
+            auto input = std::ranges::find(
+                inputs,
+                name,
+                &std::pair<std::string, std::vector<Played>>::first);
+            if (input == inputs.end())
+            {
+                inputs.emplace_back(name, std::vector<Played>{});
+                input = std::prev(inputs.end());
+            }
+            auto played =
+                std::ranges::find(input->second, value, &Played::value);
+            if (played == input->second.end())
+            {
+                input->second.push_back(Played{ value });
+                played = std::prev(input->second.end());
+            }
+            ++played->runs;
+            played->failed += run.passed ? 0U : 1U;
+        }
+        scenarios.insert(run.scenario);
+        for (std::size_t i = 0; i < run.checks.size(); ++i)
+        {
+            auto found = std::ranges::find_if(ignored,
+                                              [&](Ignored const& p_ignored) noexcept
+                                              {
+                                                  return p_ignored.scenario ==
+                                                             run.scenario &&
+                                                         p_ignored.index == i;
+                                              });
+            if (found == ignored.end())
+            {
+                ignored.push_back({ run.scenario, i, run.checks[i].text });
+                found = std::prev(ignored.end());
+            }
+            ++found->runs;
+            found->not_applicable +=
+                run.checks[i].verdict == Check::Verdict::NotApplicable ? 1U
+                                                                       : 0U;
+        }
+    }
+    bool title = false;
+    for (auto const& [name, played] : inputs)
+    {
+        if (played.size() < 2U)
+        {
+            continue; // the same value in every run: nothing to compare
+        }
+        if (!title)
+        {
+            p_out << "coverage: value (runs, failed)\n";
+            title = true;
+        }
+        p_out << "  " << name << ':';
+        for (Played const& value : played)
+        {
+            p_out << "  " << value.value << " (" << value.runs << ", "
+                  << value.failed << ')';
+        }
+        p_out << '\n';
+    }
+    for (Ignored const& assertion : ignored)
+    {
+        if (assertion.not_applicable == 0U)
+        {
+            continue;
+        }
+        p_out << "not applicable in " << assertion.not_applicable << '/'
+              << assertion.runs << " runs"
+              << (scenarios.size() > 1U ? " of " + assertion.scenario : "")
+              << ": " << assertion.text << '\n';
+    }
+}
+
+// -----------------------------------------------------------------------------
 void writeText(RunReport const& p_report, std::ostream& p_out)
 {
     std::size_t passed_runs = 0;
@@ -144,12 +259,16 @@ void writeText(RunReport const& p_report, std::ostream& p_out)
         p_out << (run.passed ? "[PASS] " : "[FAIL] ") << std::left
               << std::setw(24) << run.case_id << " seed=" << std::setw(6)
               << run.seed;
+        for (auto const& [name, value] : run.inputs)
+        {
+            p_out << ' ' << name << '=' << value;
+        }
         if (!run.error.empty())
         {
             p_out << " error: " << run.error << '\n';
             continue;
         }
-        p_out << " " << run.outcome << " at " << run.time << " s"
+        p_out << " " << run.outcome << " at " << run.time.value() << " s"
               << (run.oracle ? " (perception " + run.perception + ")" : "")
               << (run.physics.empty() || run.physics == "abstract"
                       ? ""
@@ -192,10 +311,12 @@ void writeText(RunReport const& p_report, std::ostream& p_out)
             }
         }
     }
-    p_out << p_report.experiment << ": " << passed_runs << '/' << p_report.runs.size()
-          << " runs passed\n";
+    writeCoverage(p_report, p_out);
+    p_out << p_report.experiment << ": " << passed_runs << '/'
+          << p_report.runs.size() << " runs passed\n";
 }
 
+// -----------------------------------------------------------------------------
 void writeJson(RunReport const& p_report, std::ostream& p_out)
 {
     p_out << "{\n  \"experiment\": " << quoted(p_report.experiment)
@@ -208,14 +329,21 @@ void writeJson(RunReport const& p_report, std::ostream& p_out)
               << "      \"case\": " << quoted(run.case_id) << ",\n"
               << "      \"scenario\": " << quoted(run.scenario) << ",\n"
               << "      \"seed\": " << run.seed << ",\n"
+              << "      \"inputs\": {";
+        for (std::size_t k = 0; k < run.inputs.size(); ++k)
+        {
+            p_out << (k == 0U ? "" : ", ") << quoted(run.inputs[k].first)
+                  << ": " << quoted(run.inputs[k].second);
+        }
+        p_out << "},\n"
               << "      \"outcome\": " << quoted(run.outcome) << ",\n"
-              << "      \"time\": " << number(run.time) << ",\n"
+              << "      \"time\": " << number(run.time.value()) << ",\n"
               << "      \"passed\": " << (run.passed ? "true" : "false")
               << ",\n"
               << "      \"perception\": " << quoted(run.perception) << ",\n"
               << "      \"physics\": " << quoted(run.physics) << ",\n"
-              << "      \"localization\": " << quoted(run.localization)
-              << ",\n";
+              << "      \"localization\": " << quoted(run.localization) << ",\n"
+              << "      \"hearing\": " << quoted(run.hearing) << ",\n";
         if (!run.error.empty())
         {
             p_out << "      \"error\": " << quoted(run.error) << ",\n";
@@ -232,11 +360,12 @@ void writeJson(RunReport const& p_report, std::ostream& p_out)
             {
                 PlanSummary const& plan = planner.plans[p];
                 p_out << (p == 0U ? "\n" : ",\n")
-                      << "          { \"time\": " << number(plan.time)
+                      << "          { \"time\": " << number(plan.time.value())
                       << ", \"cause\": " << quoted(plan.cause)
                       << ", \"result\": " << quoted(plan.result)
                       << ", \"expanded\": " << plan.expanded
-                      << ", \"milliseconds\": " << number(plan.milliseconds)
+                      << ", \"milliseconds\": "
+                      << number(plan.elapsed.value() * 1000.0)
                       << ", \"steps\": [";
                 for (std::size_t k = 0; k < plan.steps.size(); ++k)
                 {
@@ -252,7 +381,8 @@ void writeJson(RunReport const& p_report, std::ostream& p_out)
             p_out << "      \"story\": [";
             for (std::size_t k = 0; k < run.story.size(); ++k)
             {
-                p_out << (k == 0U ? "\n        " : ",\n        ") << quoted(run.story[k]);
+                p_out << (k == 0U ? "\n        " : ",\n        ")
+                      << quoted(run.story[k]);
             }
             p_out << "\n      ],\n";
         }

@@ -18,6 +18,7 @@
 
 using namespace robotik::literals;
 
+// -----------------------------------------------------------------------------
 /// Counts the calls of RobotIo::control.
 static void countControl(void* p_calls, robotik::Seconds /*p_dt*/)
 {
@@ -101,10 +102,17 @@ class HandClock final: public robotik::Clock
 {
 public:
 
+    // -----------------------------------------------------------------------------
     [[nodiscard]] robotik::Seconds now() const override
     {
         return m_now;
     }
+    // -----------------------------------------------------------------------------
+    [[nodiscard]] robotik::Seconds getTimeOfDay() const override
+    {
+        return robotik::Seconds(36000.0) + m_now;
+    }
+    // -----------------------------------------------------------------------------
     void reset() override
     {
         m_now = robotik::Seconds{};
@@ -113,12 +121,37 @@ public:
 };
 
 // ----------------------------------------------------------------------------
+TEST(Clock, GivesTheHourOfTheDay)
+{
+    EXPECT_DOUBLE_EQ(robotik::parseTimeOfDay("09:40").take().value(), 34800.0);
+    EXPECT_DOUBLE_EQ(robotik::parseTimeOfDay("23:59:30").take().value(),
+                     86370.0);
+    for (char const* const wrong :
+         { "9:40", "24:00", "09:60", "09:40:", "ten" })
+    {
+        EXPECT_FALSE(robotik::parseTimeOfDay(wrong)) << wrong;
+    }
+    EXPECT_EQ(robotik::formatTimeOfDay(robotik::Seconds(34800.0)), "09:40");
+    EXPECT_EQ(robotik::formatTimeOfDay(robotik::Seconds(34830.0)), "09:40:30");
+    robotik::SimulatedClock clock;
+    clock.setStartOfDay(robotik::Seconds(86340.0)); // 23:59
+    clock.advance(robotik::Seconds(90.0));
+    EXPECT_EQ(robotik::formatTimeOfDay(clock.getTimeOfDay()), "00:00:30")
+        << "midnight starts the day again";
+    clock.reset();
+    EXPECT_EQ(robotik::formatTimeOfDay(clock.getTimeOfDay()), "23:59");
+    robotik::SteadyClock wall;
+    EXPECT_GE(wall.getTimeOfDay().value(), 0.0);
+    EXPECT_LT(wall.getTimeOfDay().value(), robotik::Clock::DAY_S);
+}
+
+// ----------------------------------------------------------------------------
 TEST(Clock, TheCellReadsOneClockForTheMission)
 {
     robotik::EntityDesc arm;
     arm.id = "arm";
     arm.type = robotik::EntityDesc::Type::Robot;
-    arm.model = repoFile("data/packs/robotik.robots/robot_6axis.urdf");
+    arm.model = repoFile("data/packs/robotik.robots.generic.arm6/robot_6axis.urdf");
     robotik::CellDesc desc;
     desc.entities = { arm };
     robotik::StandaloneMission opened =
@@ -128,17 +161,17 @@ TEST(Clock, TheCellReadsOneClockForTheMission)
     // By default: the time of the physics.
     mission.step(0.01_s);
     mission.step(0.01_s);
-    EXPECT_NEAR(mission.time().value(), 0.02, 1e-9);
-    EXPECT_NEAR(mission.time().value(), mission.cell().runtime().getTime().value(), 1e-12);
+    EXPECT_NEAR(mission.cell().time().value(), 0.02, 1e-9);
+    EXPECT_NEAR(mission.cell().time().value(), mission.cell().runtime().getTime().value(), 1e-12);
 
     // Another clock: the mission and the skills read it, not the robot.
     HandClock wall;
     mission.cell().useClock(wall);
     mission.reset();
-    EXPECT_DOUBLE_EQ(mission.time().value(), 0.0);
+    EXPECT_DOUBLE_EQ(mission.cell().time().value(), 0.0);
     wall.m_now = 5.0_s;
     mission.step(0.01_s);
-    EXPECT_DOUBLE_EQ(mission.time().value(), 5.0);
-    EXPECT_DOUBLE_EQ(mission.context().time.value(), 5.0);
-    EXPECT_DOUBLE_EQ(mission.cell().getClock().now().value(), 5.0);
+    EXPECT_DOUBLE_EQ(mission.cell().time().value(), 5.0);
+    EXPECT_DOUBLE_EQ(mission.requireContext().time.value(), 5.0);
+    EXPECT_DOUBLE_EQ(mission.cell().time().value(), 5.0);
 }

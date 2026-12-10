@@ -16,6 +16,11 @@
 #include <string>
 #include <vector>
 
+namespace policy_support
+{
+class Session;
+}
+
 // ****************************************************************************
 /// What the walking policy expects, read from walk.yaml (written by
 /// prepare_assets.py from the LimX deployment config). One entry per joint,
@@ -41,7 +46,9 @@ struct WalkContract
     double scale_dof_pos = 1.0;
     double scale_dof_vel = 0.05;
     /// Largest |vx| (m/s), |vy| (m/s), |yaw rate| (rad/s).
-    std::array<double, 3> max_command{ 0.5, 0.3, 0.5 };
+    robotik::PlanarVelocity max_command{ robotik::LinearVelocity(0.5),
+                                         robotik::LinearVelocity(0.3),
+                                         robotik::AngularVelocity(0.5) };
 
     /// @throws std::runtime_error on a missing or inconsistent field.
     [[nodiscard]] static WalkContract load(std::filesystem::path const& p_path);
@@ -57,7 +64,7 @@ struct WalkInput
     /// IMU angular velocity in the IMU frame (rad/s).
     robotik::Vector3 angular_velocity = robotik::Vector3::ZERO;
     /// Command: forward (m/s), lateral (m/s), yaw rate (rad/s).
-    std::array<double, 3> command{};
+    robotik::PlanarVelocity command{};
     /// Joint positions and velocities, policy order.
     std::span<double const> positions;
     std::span<double const> velocities;
@@ -95,8 +102,7 @@ private:
 
     void observe(WalkInput const& p_input);
 
-    struct Onnx;
-    std::unique_ptr<Onnx> m_onnx;
+    std::unique_ptr<policy_support::Session> m_onnx;
     WalkContract m_contract;
     std::vector<float> m_history;
     std::vector<float> m_actions;

@@ -9,9 +9,9 @@
 
 #include "PickPlaceSkills.hpp"
 
-#include "RobotIK/Autonomy/Perception/WorldModel.hpp"
+#include "RobotIK/Autonomy/Beliefs.hpp"
 #include "RobotIK/Autonomy/Planning/PlanningDomain.hpp"
-#include "RobotIK/Autonomy/RobotContext.hpp"
+#include "RobotIK/Autonomy/Context.hpp"
 
 #include <cmath>
 
@@ -19,56 +19,57 @@
 /// camera may be down since.
 static constexpr double FRESH_BELIEF = 0.5;
 
+// -----------------------------------------------------------------------------
 void registerPlanning(robotik::PlanningDomain& p_domain)
 {
     using robotik::Args;
-    using robotik::RobotContext;
+    using robotik::CellContext;
     using robotik::Truth;
 
     // --- State, from the beliefs only --------------------------------------
     p_domain.observe("seen",
-                     [](RobotContext const& p_context, Args p_args)
+                     [](CellContext const& p_context, Args p_args)
                      {
                          robotik::WorldObject const* object =
-                             p_context.world_model.find(p_args[0]);
+                             p_context.beliefs.find(p_args[0]);
                          return robotik::truth(object != nullptr &&
                                                observed(*object));
                      });
     p_domain.observe("holding",
-                     [](RobotContext const& p_context, Args p_args)
+                     [](CellContext const& p_context, Args p_args)
                      {
                          return robotik::truth(
-                             robotik::heldObject(p_context.robot) == p_args[0]);
+                             robotik::heldObject(robotik::onlyRobot(p_context)) == p_args[0]);
                      });
     p_domain.observe("hand_empty",
-                     [](RobotContext const& p_context, Args)
+                     [](CellContext const& p_context, Args)
                      {
                          robotik::VacuumGripper const* gripper =
-                             robotik::findGripper(p_context.robot, {});
+                             robotik::findGripper(robotik::onlyRobot(p_context), {});
                          if (gripper == nullptr)
                          {
                              return Truth::Unknown;
                          }
                          // The vacuum, not the label: a cup holding an
                          // object nobody named is not empty.
-                         return robotik::truth(!gripper->holding());
+                         return robotik::truth(!gripper->isHolding());
                      });
     // Inside the footprint of the bin, not held. Height is ignored: right
     // after the release the object is still falling. Not observed lately:
     // unknown, not false.
     p_domain.observe(
         "in",
-        [](RobotContext const& p_context, Args p_args)
+        [](CellContext const& p_context, Args p_args)
         {
             robotik::WorldObject const* object =
-                p_context.world_model.find(p_args[0]);
+                p_context.beliefs.find(p_args[0]);
             robotik::WorldObject const* bin =
-                p_context.world_model.find(p_args[1]);
+                p_context.beliefs.find(p_args[1]);
             if (object == nullptr || bin == nullptr)
             {
                 return Truth::Unknown;
             }
-            if (robotik::heldObject(p_context.robot) == p_args[0])
+            if (robotik::heldObject(robotik::onlyRobot(p_context)) == p_args[0])
             {
                 return Truth::False;
             }
